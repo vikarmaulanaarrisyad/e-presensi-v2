@@ -60,6 +60,7 @@ interface AttendanceReportViewProps {
     };
     teachers: TeacherOption[];
     initialTeacherId?: string;
+    canManageHolidays?: boolean;
   };
 }
 
@@ -474,25 +475,27 @@ export function AttendanceReportView({ initialData }: AttendanceReportViewProps)
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const y = selectedYear;
-                const m = selectedMonth.toString().padStart(2, "0");
-                const lastDay = new Date(y, selectedMonth, 0).getDate().toString().padStart(2, "0");
-                setSemesterStartDate(`${y}-${m}-20`);
-                setSemesterEndDate(`${y}-${m}-${lastDay}`);
-                setIsSemesterModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/30 transition-all cursor-pointer shadow-2xs"
-              title="Atur libur semester ganjil atau genap / kenaikan kelas"
-            >
-              <CalendarPlus className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Atur Libur Semester</span>
-            </button>
+          {initialData.canManageHolidays !== false && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const y = selectedYear;
+                  const m = selectedMonth.toString().padStart(2, "0");
+                  const lastDay = new Date(y, selectedMonth, 0).getDate().toString().padStart(2, "0");
+                  setSemesterStartDate(`${y}-${m}-20`);
+                  setSemesterEndDate(`${y}-${m}-${lastDay}`);
+                  setIsSemesterModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/30 transition-all cursor-pointer shadow-2xs"
+                title="Atur libur semester ganjil atau genap / kenaikan kelas"
+              >
+                <CalendarPlus className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Atur Libur Semester</span>
+              </button>
 
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Semester Break Alert Banner if detected */}

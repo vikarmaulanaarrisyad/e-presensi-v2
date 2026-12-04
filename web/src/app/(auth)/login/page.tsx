@@ -11,6 +11,8 @@ export default async function LoginPage() {
       redirect("/guru");
     } else if (session.user.role === "SUPERADMIN") {
       redirect("/superadmin");
+    } else if (session.user.role === "KEPALA_MADRASAH") {
+      redirect("/admin/reports");
     } else {
       redirect("/admin");
     }

@@ -19,7 +19,7 @@ export async function getAllMadrasahs() {
       settings: true,
       _count: {
         select: {
-          users: { where: { role: "TEACHER" } },
+          users: { where: { role: { in: ["TEACHER", "KEPALA_MADRASAH"] } } },
           attendanceLogs: true,
         },
       },
@@ -35,7 +35,7 @@ export async function getSuperadminStats() {
     await Promise.all([
       prisma.madrasah.count(),
       prisma.madrasah.count({ where: { isActive: true } }),
-      prisma.user.count({ where: { role: "TEACHER" } }),
+      prisma.user.count({ where: { role: { in: ["TEACHER", "KEPALA_MADRASAH"] } } }),
       prisma.attendanceLog.count({
         where: {
           date: toUtcMidnight(),

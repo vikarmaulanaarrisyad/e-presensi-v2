@@ -38,11 +38,11 @@ export async function getMadrasahDashboardData(madrasahId: string) {
       },
     }),
 
-    // 2. Total active teachers
+    // 2. Total active teachers & Kepala Madrasah GTK
     prisma.user.count({
       where: {
         madrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
         isActive: true,
       },
     }),
@@ -361,7 +361,7 @@ export async function getTeachersAttendanceByDate(
     prisma.user.findMany({
       where: {
         madrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
         isActive: true,
       },
       select: {
@@ -617,7 +617,7 @@ export async function bulkRecordAttendance(input: BulkAttendanceInput) {
     where: {
       id: { in: requestedTeacherIds },
       madrasahId: input.madrasahId,
-      role: "TEACHER",
+      role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
     },
     select: { id: true },
   });

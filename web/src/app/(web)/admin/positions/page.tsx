@@ -1,6 +1,7 @@
 import React from "react";
 import { PositionManagementView } from "@/features/positions/components/position-management-view";
 import { fetchPositionsData } from "@/server/actions/position.actions";
+import { requireAdminOnlyPage } from "@/server/utils/auth-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export const metadata = {
 };
 
 export default async function PositionsPage() {
+  await requireAdminOnlyPage();
   const res = await fetchPositionsData();
   const data = res?.data;
   const madrasah = data?.madrasah;

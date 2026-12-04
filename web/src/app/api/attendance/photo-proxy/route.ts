@@ -30,7 +30,11 @@ export async function GET(req: NextRequest) {
     // 0. Strict authentication check
     const session = await auth();
     const sessionUser = session?.user as
-      | { id: string; role: "SUPERADMIN" | "ADMIN_MADRASAH" | "TEACHER"; madrasahId?: string | null }
+      | {
+          id: string;
+          role: "SUPERADMIN" | "ADMIN_MADRASAH" | "KEPALA_MADRASAH" | "TEACHER";
+          madrasahId?: string | null;
+        }
       | undefined;
 
     if (!sessionUser || !sessionUser.id) {

@@ -1,10 +1,12 @@
 import React from "react";
 import { TeacherManagementView } from "@/features/teachers/components/teacher-management-view";
 import { fetchTeachersData } from "@/server/actions/teacher.actions";
+import { requireAdminOnlyPage } from "@/server/utils/auth-guard";
 
 export const dynamic = "force-dynamic";
 
 export default async function TeachersPage() {
+  await requireAdminOnlyPage();
   const res = await fetchTeachersData();
   const data = res?.data;
   const madrasah = data?.madrasah;
@@ -22,6 +24,7 @@ export default async function TeachersPage() {
     positions: data?.positions || [],
     teachers: teachers.map((t) => ({
       id: t.id,
+      role: t.role || "TEACHER",
       name: t.name,
       gelarDepan: t.gelarDepan,
       gelarBelakang: t.gelarBelakang,

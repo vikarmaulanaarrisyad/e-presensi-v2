@@ -16,7 +16,7 @@ import { revalidatePath } from "next/cache";
 import { requireMadrasahAdmin } from "@/server/utils/auth-guard";
 
 /**
- * Validates that the requested user is a TEACHER belonging to the caller's madrasah.
+ * Validates that the requested user is a TEACHER or KEPALA_MADRASAH belonging to the caller's madrasah.
  * Prevents IDOR, self-lockout, and co-admin modification.
  */
 async function assertTeacherBelongsToCaller(teacherId: string): Promise<{ madrasahId: string }> {
@@ -27,8 +27,12 @@ async function assertTeacherBelongsToCaller(teacherId: string): Promise<{ madras
     select: { id: true, role: true, madrasahId: true },
   });
 
-  if (!teacher || teacher.role !== "TEACHER" || !teacher.madrasahId) {
-    throw new Error("Akses ditolak: Data guru tidak ditemukan atau bukan akun guru.");
+  if (
+    !teacher ||
+    (teacher.role !== "TEACHER" && teacher.role !== "KEPALA_MADRASAH") ||
+    !teacher.madrasahId
+  ) {
+    throw new Error("Akses ditolak: Data GTK tidak ditemukan atau bukan akun guru/kepala madrasah.");
   }
 
   if (teacher.id === user.id) {
@@ -104,8 +108,15 @@ export async function createTeacherAction(madrasahId: string, input: TeacherInpu
     await assertPositionBelongsToMadrasah(input.positionId, targetMadrasahId);
     await assertUniqueFingerprintPin(input.fingerprintPin, targetMadrasahId);
 
-    const newTeacher = await createTeacher(targetMadrasahId, input);
+    const safeRole: "TEACHER" | "KEPALA_MADRASAH" =
+      input.role === "KEPALA_MADRASAH" ? "KEPALA_MADRASAH" : "TEACHER";
+
+    const newTeacher = await createTeacher(targetMadrasahId, {
+      ...input,
+      role: safeRole,
+    });
     revalidatePath("/admin/teachers");
+    revalidatePath("/admin/reports");
     revalidatePath("/admin");
     return { success: true, data: newTeacher };
   } catch (error: unknown) {
@@ -136,8 +147,17 @@ export async function updateTeacherAction(teacherId: string, input: Partial<Teac
       await assertUniqueFingerprintPin(input.fingerprintPin, teacherMadrasahId, teacherId);
     }
 
-    const updated = await updateTeacher(teacherId, input);
+    const sanitizedInput: Partial<TeacherInput> = {
+      ...input,
+      role:
+        input.role === "KEPALA_MADRASAH" || input.role === "TEACHER"
+          ? input.role
+          : undefined,
+    };
+
+    const updated = await updateTeacher(teacherId, sanitizedInput);
     revalidatePath("/admin/teachers");
+    revalidatePath("/admin/reports");
     revalidatePath("/admin");
     return { success: true, data: updated };
   } catch (error: unknown) {

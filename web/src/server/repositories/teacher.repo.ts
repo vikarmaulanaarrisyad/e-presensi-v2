@@ -22,6 +22,7 @@ export interface TeacherInput {
   password?: string;
   isActive?: boolean;
   positionId?: string | null;
+  role?: "TEACHER" | "KEPALA_MADRASAH";
 }
 
 export interface TeacherImportData {
@@ -52,10 +53,11 @@ export async function getTeachersByMadrasah(madrasahId: string) {
     teachers = await prisma.user.findMany({
       where: {
         madrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       },
       select: {
         id: true,
+        role: true,
         name: true,
         gelarDepan: true,
         gelarBelakang: true,
@@ -99,10 +101,11 @@ export async function getTeachersByMadrasah(madrasahId: string) {
     teachers = await prisma.user.findMany({
       where: {
         madrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       },
       select: {
         id: true,
+        role: true,
         name: true,
         email: true,
         nip: true,
@@ -215,7 +218,7 @@ export async function createTeacher(madrasahId: string, input: TeacherInput) {
       phone: cleanLeadingQuote(input.phone),
       fingerprintPin: cleanLeadingQuote(input.fingerprintPin),
       passwordHash,
-      role: "TEACHER",
+      role: input.role === "KEPALA_MADRASAH" ? "KEPALA_MADRASAH" : "TEACHER",
       isActive: input.isActive ?? true,
       positionId: input.positionId || null,
     },
@@ -272,6 +275,10 @@ export async function updateTeacher(
     fingerprintPin: input.fingerprintPin !== undefined ? cleanLeadingQuote(input.fingerprintPin) : undefined,
     isActive: input.isActive,
     positionId: input.positionId !== undefined ? (input.positionId || null) : undefined,
+    role:
+      input.role === "KEPALA_MADRASAH" || input.role === "TEACHER"
+        ? input.role
+        : undefined,
   };
 
   if (input.password && input.password.trim().length > 0) {
@@ -403,9 +410,9 @@ export async function bulkImportTeachers(
   passwordHashCache.set(DEFAULT_PASSWORD, defaultPasswordHash);
   passwordHashCache.set("", defaultPasswordHash);
 
-  // 1. Ambil data GURU HANYA pada madrasah yang bersangkutan (jangan timpa akun Admin/Superadmin)
+  // 1. Ambil data GTK (Guru & Kepala Madrasah) HANYA pada madrasah yang bersangkutan (jangan timpa akun Admin/Superadmin)
   const madrasahUsers = await prisma.user.findMany({
-    where: { madrasahId, role: "TEACHER" },
+    where: { madrasahId, role: { in: ["TEACHER", "KEPALA_MADRASAH"] } },
     select: { id: true, email: true, pegId: true, nip: true },
   });
 
@@ -485,7 +492,11 @@ export async function bulkImportTeachers(
     });
 
     if (existingOtherUser) {
-      if (existingOtherUser.madrasahId === madrasahId && existingOtherUser.role !== "TEACHER") {
+      if (
+        existingOtherUser.madrasahId === madrasahId &&
+        existingOtherUser.role !== "TEACHER" &&
+        existingOtherUser.role !== "KEPALA_MADRASAH"
+      ) {
         failedRows.push({
           name,
           email: emailNormalized,

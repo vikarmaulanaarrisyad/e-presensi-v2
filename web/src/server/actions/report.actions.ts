@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { formatTeacherName, stripLeadingQuote, maskNik } from "@/lib/excel-helpers";
-import { requireMadrasahAdmin } from "@/server/utils/auth-guard";
+import { requireMadrasahAdmin, requireMadrasahReportAccess } from "@/server/utils/auth-guard";
 import { toUtcMidnight, getWibDateParts } from "@/lib/date-utils";
 
 export interface DailyReportRow {
@@ -93,7 +93,7 @@ const ID_DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
  */
 export async function fetchReportInitialData(madrasahId?: string) {
   try {
-    const { madrasahId: targetMadrasahId } = await requireMadrasahAdmin(madrasahId);
+    const { madrasahId: targetMadrasahId } = await requireMadrasahReportAccess(madrasahId);
 
     const madrasah = await prisma.madrasah.findUnique({
       where: { id: targetMadrasahId },
@@ -113,7 +113,7 @@ export async function fetchReportInitialData(madrasahId?: string) {
     const teachers = await prisma.user.findMany({
       where: {
         madrasahId: targetMadrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       },
       select: {
         id: true,
@@ -153,8 +153,8 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
     const year = params.year ?? 2025;
     const filterType = params.filterType ?? "all";
 
-    // Authenticate and resolve madrasah
-    const guard = await requireMadrasahAdmin(
+    // Authenticate and resolve madrasah (allowed for SUPERADMIN, ADMIN_MADRASAH, KEPALA_MADRASAH)
+    const guard = await requireMadrasahReportAccess(
       params.madrasahId === "default" || !params.madrasahId ? undefined : params.madrasahId
     );
     const targetMadrasahId = guard.madrasahId;
@@ -215,7 +215,7 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
       teacher = await prisma.user.findFirst({
         where: {
           madrasahId: targetMadrasahId,
-          role: "TEACHER",
+          role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
           isActive: true,
         },
         orderBy: { name: "asc" },
@@ -824,7 +824,7 @@ export async function fetchBapSptjmDataAction(params: {
     const month = params.month ?? wibNow.month;
     const year = params.year ?? wibNow.year;
 
-    const guard = await requireMadrasahAdmin(
+    const guard = await requireMadrasahReportAccess(
       params.madrasahId === "default" || !params.madrasahId ? undefined : params.madrasahId
     );
     const targetMadrasahId = guard.madrasahId;
@@ -911,11 +911,11 @@ export async function fetchBapSptjmDataAction(params: {
     const totalEffectiveDays = effectiveWorkDateKeys.length;
     const pastEffectiveWorkDateKeys = effectiveWorkDateKeys.filter((dk) => dk < todayWibStr);
 
-    // Fetch teachers with their positions
+    // Fetch teachers (and Kepala Madrasah GTK) with their positions
     const teachers = await prisma.user.findMany({
       where: {
         madrasahId: targetMadrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
         isActive: true,
       },
       include: {
@@ -928,16 +928,28 @@ export async function fetchBapSptjmDataAction(params: {
     });
 
     // Prioritized Headmaster (Kepala Madrasah) lookup:
-    // 1. Explicit isHeadmaster: true -> 2. Code KAMAD / name contains Kepala -> 3. Fallback Admin Madrasah
+    // 1. Explicit role KEPALA_MADRASAH -> 2. Position isHeadmaster: true -> 3. Code KAMAD / name contains Kepala -> 4. Fallback Admin Madrasah
     let headmasterUser = await prisma.user.findFirst({
       where: {
         madrasahId: targetMadrasahId,
         isActive: true,
-        position: { isHeadmaster: true },
+        role: "KEPALA_MADRASAH",
       },
       include: { position: true },
       orderBy: { createdAt: "asc" },
     });
+
+    if (!headmasterUser) {
+      headmasterUser = await prisma.user.findFirst({
+        where: {
+          madrasahId: targetMadrasahId,
+          isActive: true,
+          position: { isHeadmaster: true },
+        },
+        include: { position: true },
+        orderBy: { createdAt: "asc" },
+      });
+    }
 
     if (!headmasterUser) {
       headmasterUser = await prisma.user.findFirst({
@@ -966,13 +978,33 @@ export async function fetchBapSptjmDataAction(params: {
       });
     }
 
-    // Operator from current session
-    const operator = {
+    // Operator: if viewer is KEPALA_MADRASAH, look up madrasah's ADMIN_MADRASAH so label stays accurate
+    let operator = {
       id: guard.user.id,
       name: guard.user.name || "Operator Madrasah",
       nip: guard.user.nip || "-",
       jabatan: "Operator Simpatika / Presensi",
     };
+
+    if (guard.user.role === "KEPALA_MADRASAH") {
+      const adminUser = await prisma.user.findFirst({
+        where: {
+          madrasahId: targetMadrasahId,
+          role: "ADMIN_MADRASAH",
+          isActive: true,
+        },
+        select: { id: true, name: true, nip: true },
+        orderBy: { createdAt: "asc" },
+      });
+      if (adminUser) {
+        operator = {
+          id: adminUser.id,
+          name: adminUser.name,
+          nip: adminUser.nip || "-",
+          jabatan: "Operator Simpatika / Presensi",
+        };
+      }
+    }
 
     // Attendance logs for all teachers in this month
     const attendanceLogs = await prisma.attendanceLog.findMany({

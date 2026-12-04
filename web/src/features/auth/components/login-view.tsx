@@ -110,6 +110,8 @@ export function LoginView() {
           router.push("/guru");
         } else if (targetRole === "SUPERADMIN") {
           router.push("/superadmin");
+        } else if (targetRole === "KEPALA_MADRASAH") {
+          router.push("/admin/reports");
         } else {
           router.push("/admin");
         }

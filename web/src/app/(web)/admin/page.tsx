@@ -4,10 +4,12 @@ import { AttendanceCharts } from "@/features/attendance/components/attendance-ch
 import { AttendanceTable, type AttendanceRowData } from "@/features/attendance/components/attendance-table";
 import { GeofenceQuickCard } from "@/features/madrasah/components/geofence-quick-card";
 import { fetchAdminDashboardData } from "@/server/actions/attendance.actions";
+import { requireAdminOnlyPage } from "@/server/utils/auth-guard";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminDashboardPage() {
+  await requireAdminOnlyPage();
   const result = await fetchAdminDashboardData();
   const dashboardData = result?.data;
 

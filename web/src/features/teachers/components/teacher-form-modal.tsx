@@ -26,6 +26,7 @@ import { formatTeacherName, stripLeadingQuote } from "@/lib/excel-helpers";
 
 export interface TeacherData {
   id: string;
+  role?: "TEACHER" | "KEPALA_MADRASAH" | string;
   name: string;
   gelarDepan?: string | null;
   gelarBelakang?: string | null;
@@ -86,6 +87,7 @@ export function TeacherFormModal({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [accountRole, setAccountRole] = useState<"TEACHER" | "KEPALA_MADRASAH">("TEACHER");
   const [isActive, setIsActive] = useState(true);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -123,6 +125,9 @@ export function TeacherFormModal({
 
       setEmail(stripLeadingQuote(teacherToEdit.email) || "");
       setPhone(stripLeadingQuote(teacherToEdit.phone) || "");
+      setAccountRole(
+        teacherToEdit.role === "KEPALA_MADRASAH" ? "KEPALA_MADRASAH" : "TEACHER"
+      );
       setIsActive(teacherToEdit.isActive ?? true);
       setPassword("");
     } else {
@@ -145,6 +150,7 @@ export function TeacherFormModal({
       setEmail("");
       setPhone("");
       setPassword("Password123!");
+      setAccountRole("TEACHER");
       setIsActive(true);
     }
     setActiveTab("identitas");
@@ -196,6 +202,7 @@ export function TeacherFormModal({
       phone: stripLeadingQuote(phone) || null,
       fingerprintPin: stripLeadingQuote(fingerprintPin) || null,
       positionId: positionId || null,
+      role: accountRole,
       isActive,
     };
 
@@ -552,6 +559,62 @@ export function TeacherFormModal({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+
+              {/* Hak Akses / Role Akun */}
+              <div className="flex flex-col gap-2 p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/40">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" />
+                    <span>Hak Akses / Peran Akun</span>
+                  </label>
+                  <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                    RBAC Portal
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAccountRole("TEACHER")}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      accountRole === "TEACHER"
+                        ? "bg-white dark:bg-slate-900 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xs"
+                        : "bg-background/60 border-border hover:bg-background"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-foreground">Guru / GTK</span>
+                      {accountRole === "TEACHER" && (
+                        <BadgeCheck className="size-4 text-emerald-600 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5 leading-snug">
+                      Akses Portal Mobile Presensi, Izin &amp; Jurnal KBM pribadi.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAccountRole("KEPALA_MADRASAH")}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      accountRole === "KEPALA_MADRASAH"
+                        ? "bg-white dark:bg-slate-900 border-amber-500 ring-2 ring-amber-500/20 shadow-xs"
+                        : "bg-background/60 border-border hover:bg-background"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Kepala Madrasah
+                      </span>
+                      {accountRole === "KEPALA_MADRASAH" && (
+                        <BadgeCheck className="size-4 text-amber-600 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5 leading-snug">
+                      Dapat login ke panel Web untuk membuka Laporan &amp; Rekap Presensi (F4, PDF, Excel, BAP &amp; SPTJM).
+                    </p>
+                  </button>
+                </div>
+              </div>
 
               <div className="pt-2 flex items-center justify-between border-t border-border/60">
                 <div className="flex flex-col">

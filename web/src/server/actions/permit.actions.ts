@@ -21,7 +21,7 @@ export async function getNavbarNotificationDataAction() {
   try {
     const session = await requireAuth();
 
-    if (session.role === "TEACHER" || !session.madrasahId) {
+    if (session.role === "TEACHER" || session.role === "KEPALA_MADRASAH" || !session.madrasahId) {
       return {
         success: true,
         data: {

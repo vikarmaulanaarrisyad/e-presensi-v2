@@ -135,6 +135,8 @@ export function MobileLoginView() {
           ? "/superadmin"
           : res?.role === "ADMIN_MADRASAH"
           ? "/admin"
+          : res?.role === "KEPALA_MADRASAH"
+          ? "/admin/reports"
           : "/guru";
 
       router.push(targetRoute);

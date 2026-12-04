@@ -41,11 +41,18 @@ export function Sidebar({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const isSuperadminRole = userRole === "SUPERADMIN";
+  const isHeadmasterRole = userRole === "KEPALA_MADRASAH";
   const isSuperadminRoute = pathname.startsWith("/superadmin");
   const isSuperadmin = isSuperadminRoute;
 
   const effectiveMadrasahName = madrasahName || (isSuperadmin ? "Pusat Kendali GTK" : "Madrasah");
-  const effectiveUserName = userName || (isSuperadmin ? "Superadministrator" : "Operator Madrasah");
+  const effectiveUserName =
+    userName ||
+    (isSuperadmin
+      ? "Superadministrator"
+      : isHeadmasterRole
+      ? "Kepala Madrasah"
+      : "Operator Madrasah");
 
   const handleLogout = async () => {
     try {
@@ -80,6 +87,20 @@ export function Sidebar({
               href: "/superadmin/backup",
               icon: DatabaseBackup,
               badge: "Full DB",
+            },
+          ],
+        },
+      ]
+    : isHeadmasterRole
+    ? [
+        {
+          groupLabel: "DOKUMEN & REKAP",
+          items: [
+            {
+              title: "Laporan & Rekap",
+              href: "/admin/reports",
+              icon: FileText,
+              badge: "Cetak F4",
             },
           ],
         },
@@ -238,8 +259,15 @@ export function Sidebar({
                   <span className="font-extrabold text-sm tracking-tight text-white truncate">
                     E-Presensi GTK
                   </span>
-                  <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    {isSuperadmin ? "SUPERADMIN" : "MADRASAH"}
+                  <span
+                    className={cn(
+                      "text-[9px] font-bold px-1.5 py-0.2 rounded border",
+                      isHeadmasterRole
+                        ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                        : "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                    )}
+                  >
+                    {isSuperadmin ? "SUPERADMIN" : isHeadmasterRole ? "KAMAD" : "MADRASAH"}
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-400 truncate font-medium">
@@ -263,7 +291,11 @@ export function Sidebar({
             <span className="size-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
             <div className="flex flex-col min-w-0">
               <span className="text-[10px] font-bold text-slate-200 uppercase tracking-wider truncate">
-                {isSuperadmin ? "Sesi Superadmin" : "Sesi Operator"}
+                {isSuperadmin
+                  ? "Sesi Superadmin"
+                  : isHeadmasterRole
+                  ? "Sesi Kepala Madrasah"
+                  : "Sesi Operator"}
               </span>
               <span className="text-[10px] text-emerald-400 font-mono truncate">Online & Terhubung</span>
             </div>
@@ -338,7 +370,12 @@ export function Sidebar({
               {effectiveUserName}
             </span>
             <span className="text-[10px] text-slate-400 truncate">
-              {userEmail || (isSuperadmin ? "superadmin@kemenag.go.id" : "operator@madrasah.id")}
+              {userEmail ||
+                (isSuperadmin
+                  ? "superadmin@kemenag.go.id"
+                  : isHeadmasterRole
+                  ? "kamad@madrasah.id"
+                  : "operator@madrasah.id")}
             </span>
           </div>
         </div>

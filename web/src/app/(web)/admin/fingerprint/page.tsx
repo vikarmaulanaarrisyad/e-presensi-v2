@@ -1,6 +1,7 @@
 import React from "react";
 import { FingerprintManagementView } from "@/features/fingerprint/components/fingerprint-management-view";
 import { fetchFingerprintData } from "@/server/actions/fingerprint.actions";
+import { requireAdminOnlyPage } from "@/server/utils/auth-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export const metadata = {
 };
 
 export default async function FingerprintAdminPage() {
+  await requireAdminOnlyPage();
   const res = await fetchFingerprintData();
 
   if (res.error || !res.data) {

@@ -1,6 +1,7 @@
 import React from "react";
 import { AdminJournalView } from "@/features/journals/components/admin-journal-view";
 import { fetchJournalsInitialData } from "@/server/actions/teaching-journal.actions";
+import { requireAdminOnlyPage } from "@/server/utils/auth-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export const metadata = {
 };
 
 export default async function AdminJournalsPage() {
+  await requireAdminOnlyPage();
   const res = await fetchJournalsInitialData();
   const data = res?.data;
 

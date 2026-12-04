@@ -385,8 +385,11 @@ export async function fetchAttendancePhotoAction(logId: string) {
       return { error: "Akses ditolak: Anda tidak memiliki akses ke foto presensi ini." };
     }
 
-    // Admin hanya boleh melihat foto dari madrasahnya
-    if (user.role === "ADMIN_MADRASAH" && log.madrasahId !== user.madrasahId) {
+    // Admin & Kepala Madrasah hanya boleh melihat foto dari madrasahnya
+    if (
+      (user.role === "ADMIN_MADRASAH" || user.role === "KEPALA_MADRASAH") &&
+      log.madrasahId !== user.madrasahId
+    ) {
       return { error: "Akses ditolak: Foto presensi tidak ditemukan di madrasah Anda." };
     }
 

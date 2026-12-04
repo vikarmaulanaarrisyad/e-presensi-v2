@@ -2,6 +2,7 @@ import React from "react";
 import { BulkAttendanceView } from "@/features/attendance/components/bulk-attendance/bulk-attendance-view";
 import { fetchTeachersAttendanceByDateAction } from "@/server/actions/attendance.actions";
 import { getWibDateParts } from "@/lib/date-utils";
+import { requireAdminOnlyPage } from "@/server/utils/auth-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export const metadata = {
 };
 
 export default async function BulkAttendancePage() {
+  await requireAdminOnlyPage();
   const todayStr = getWibDateParts().dateStr;
 
   const res = await fetchTeachersAttendanceByDateAction(todayStr);

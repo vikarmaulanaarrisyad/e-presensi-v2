@@ -16,6 +16,7 @@ datasource db {
 enum Role {
   SUPERADMIN
   ADMIN_MADRASAH
+  KEPALA_MADRASAH
   TEACHER
 }
 

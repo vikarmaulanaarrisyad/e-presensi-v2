@@ -135,7 +135,7 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
     const user = await requireAuth();
 
     let targetUserId = user.id;
-    if (user.role === "TEACHER") {
+    if (user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") {
       targetUserId = user.id;
     } else if (user.role === "ADMIN_MADRASAH") {
       if (explicitUserId && explicitUserId.trim()) {
@@ -187,7 +187,7 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
     }
 
     // If the logged-in user is an ADMIN / SUPERADMIN testing the mobile portal:
-    if (teacher.role !== "TEACHER") {
+    if (teacher.role !== "TEACHER" && teacher.role !== "KEPALA_MADRASAH") {
       const targetMadrasahId = teacher.madrasahId;
       let previewTeacher: any = null;
 
@@ -437,8 +437,8 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
     const sessionUser = await requireAuth();
 
     let userId = sessionUser.id;
-    if (sessionUser.role === "TEACHER") {
-      userId = sessionUser.id; // Regular teachers can ONLY record attendance for themselves
+    if (sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH") {
+      userId = sessionUser.id; // Non-admin GTK can ONLY record attendance for themselves
     } else if (sessionUser.role === "ADMIN_MADRASAH") {
       if (payload.userId && payload.userId !== sessionUser.id) {
         const check = await prisma.user.findFirst({
@@ -503,7 +503,7 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         const diffDaysBack = Math.round(
           (todayUtc.getTime() - targetDate.getTime()) / (1000 * 60 * 60 * 24)
         );
-        if (sessionUser.role === "TEACHER" && diffDaysBack > 14) {
+        if ((sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH") && diffDaysBack > 14) {
           return {
             error:
               "Presensi susulan mandiri hanya diperbolehkan maksimal 14 hari ke belakang. Hubungi Operator Madrasah untuk tanggal yang lebih lama.",
@@ -595,8 +595,8 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
 
     // 4. Handle Backdated / Retroactive Submission
     if (isBackdated) {
-      // Integrity guard for TEACHER role: prevent overwriting existing PRESENT/LATE/PERMIT/SICK/DUTY records
-      if (sessionUser.role === "TEACHER" && log) {
+      // Integrity guard for non-admin roles: prevent overwriting existing PRESENT/LATE/PERMIT/SICK/DUTY records
+      if ((sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH") && log) {
         if (log.status === "PERMIT" || log.status === "SICK" || log.status === "DUTY") {
           return {
             error:
@@ -745,7 +745,7 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         );
 
         if (!log || !log.checkInTime) {
-          if (sessionUser.role === "TEACHER") {
+          if (sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH") {
             return {
               error:
                 "Belum ada catatan presensi masuk pada tanggal ini. Pilih mode 'Masuk & Pulang' untuk mengisi keduanya sekaligus.",
@@ -934,7 +934,7 @@ export async function getTeacherAttendanceForDateAction(
     const user = await requireAuth();
     let targetUserId = user.id;
 
-    if (user.role === "TEACHER") {
+    if (user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") {
       targetUserId = user.id;
     } else if (user.role === "ADMIN_MADRASAH") {
       if (explicitUserId && explicitUserId.trim()) {
@@ -1012,7 +1012,7 @@ export async function getTeacherMonthlyHistoryAction(
   try {
     const sessionUser = await requireAuth();
 
-    if (sessionUser.role === "TEACHER" && userId !== sessionUser.id) {
+    if ((sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH") && userId !== sessionUser.id) {
       return { error: "Akses ditolak: Anda hanya dapat melihat riwayat kehadiran Anda sendiri." };
     }
 
@@ -1173,8 +1173,8 @@ export async function submitTeacherPermitAction(payload: {
     const sessionUser = await requireAuth();
 
     let targetUserId = sessionUser.id;
-    if (sessionUser.role === "TEACHER") {
-      targetUserId = sessionUser.id; // teacher cannot submit on behalf of others
+    if (sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH") {
+      targetUserId = sessionUser.id; // non-admin cannot submit on behalf of others
     } else if (sessionUser.role === "ADMIN_MADRASAH") {
       if (payload.userId && payload.userId !== sessionUser.id) {
         const check = await prisma.user.findFirst({
@@ -1201,7 +1201,8 @@ export async function submitTeacherPermitAction(payload: {
       return { error: "Guru tidak ditemukan." };
     }
 
-    const isTeacher = sessionUser.role === "TEACHER";
+    const isTeacher =
+      sessionUser.role === "TEACHER" || sessionUser.role === "KEPALA_MADRASAH";
     const typeLabel =
       payload.status === "DUTY"
         ? "Dinas Luar"

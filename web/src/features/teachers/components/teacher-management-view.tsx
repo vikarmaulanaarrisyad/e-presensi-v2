@@ -62,6 +62,7 @@ import {
 
 export interface TeacherItem {
   id: string;
+  role?: "TEACHER" | "KEPALA_MADRASAH" | string;
   name: string;
   gelarDepan?: string | null;
   gelarBelakang?: string | null;
@@ -670,6 +671,16 @@ export function TeacherManagementView({ initialData }: TeacherManagementViewProp
                               ) : (
                                 <span className="text-[10px] text-muted-foreground">
                                   {teacher.jenisGtk || "Guru Madrasah"}
+                                </span>
+                              )}
+
+                              {/* Role Access Badge for KEPALA_MADRASAH */}
+                              {teacher.role === "KEPALA_MADRASAH" && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 border border-emerald-600/30"
+                                  title="Akun ini memiliki akses panel Laporan & Rekap Presensi"
+                                >
+                                  Akses Laporan Kamad
                                 </span>
                               )}
 

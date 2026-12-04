@@ -114,7 +114,7 @@ export async function getTeachersForFingerprintMapping(madrasahId: string) {
   return await prisma.user.findMany({
     where: {
       madrasahId,
-      role: "TEACHER",
+      role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       isActive: true,
     },
     select: {
@@ -196,7 +196,7 @@ export async function autoAssignFingerprintPins(madrasahId: string) {
   const teachers = await prisma.user.findMany({
     where: {
       madrasahId,
-      role: "TEACHER",
+      role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       isActive: true,
     },
     select: { id: true, name: true, fingerprintPin: true },
@@ -315,11 +315,11 @@ export async function processFingerprintAttendanceBatch(
     }
   }
 
-  // 2. Ambil semua guru di madrasah ini untuk mapping PIN / NIP / NIK
+  // 2. Ambil semua guru & kepala madrasah di madrasah ini untuk mapping PIN / NIP / NIK
   const teachers = await prisma.user.findMany({
     where: {
       madrasahId,
-      role: "TEACHER",
+      role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       isActive: true,
     },
     select: {
@@ -582,7 +582,7 @@ export async function generateSolutionUserDat(madrasahId: string): Promise<strin
   const teachers = await prisma.user.findMany({
     where: {
       madrasahId,
-      role: "TEACHER",
+      role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
       isActive: true,
       fingerprintPin: { not: null },
     },

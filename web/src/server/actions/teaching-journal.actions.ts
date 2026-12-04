@@ -39,7 +39,7 @@ export async function getTeacherJournalsAction(
     const user = await requireAuth();
 
     let targetUserId = user.id;
-    if (user.role === "TEACHER") {
+    if (user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") {
       targetUserId = user.id; // strictly self
     } else if (user.role === "ADMIN_MADRASAH") {
       if (explicitUserId && explicitUserId.trim()) {
@@ -153,7 +153,7 @@ export async function createTeachingJournalAction(payload: TeachingJournalPayloa
     let targetUserId = user.id;
     let targetMadrasahId = user.madrasahId;
 
-    if (user.role === "TEACHER") {
+    if (user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") {
       targetUserId = user.id;
       if (!user.madrasahId) {
         return { error: "Akun Anda belum terhubung ke madrasah manapun." };
@@ -252,8 +252,8 @@ export async function updateTeachingJournalAction(
       return { error: "Jurnal tidak ditemukan." };
     }
 
-    // Authorization: guru hanya boleh ubah milik sendiri, admin hanya boleh madrasahnya
-    if (user.role === "TEACHER" && existing.userId !== user.id) {
+    // Authorization: guru/kamad hanya boleh ubah milik sendiri, admin hanya boleh madrasahnya
+    if ((user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") && existing.userId !== user.id) {
       return { error: "Akses ditolak: Anda hanya dapat mengubah jurnal Anda sendiri." };
     }
     if (user.role === "ADMIN_MADRASAH" && existing.madrasahId !== user.madrasahId) {
@@ -308,7 +308,7 @@ export async function getTeachingJournalByIdAction(journalId: string) {
       return { error: "Catatan jurnal pembelajaran tidak ditemukan." };
     }
 
-    if (user.role === "TEACHER" && journal.userId !== user.id) {
+    if ((user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") && journal.userId !== user.id) {
       return { error: "Akses ditolak: Anda tidak memiliki akses ke jurnal ini." };
     }
     if (user.role === "ADMIN_MADRASAH" && journal.madrasahId !== user.madrasahId) {
@@ -354,7 +354,7 @@ export async function deleteTeachingJournalAction(journalId: string) {
       return { error: "Jurnal tidak ditemukan." };
     }
 
-    if (user.role === "TEACHER" && existing.userId !== user.id) {
+    if ((user.role === "TEACHER" || user.role === "KEPALA_MADRASAH") && existing.userId !== user.id) {
       return { error: "Akses ditolak: Anda hanya dapat menghapus jurnal Anda sendiri." };
     }
     if (user.role === "ADMIN_MADRASAH" && existing.madrasahId !== user.madrasahId) {
@@ -394,7 +394,7 @@ export async function fetchJournalsInitialData(madrasahId?: string) {
     const teachers = await prisma.user.findMany({
       where: {
         madrasahId: targetMadrasahId,
-        role: "TEACHER",
+        role: { in: ["TEACHER", "KEPALA_MADRASAH"] },
         isActive: true,
       },
       select: { id: true, name: true, nip: true },

@@ -68,6 +68,7 @@ export function HeaderNavbar({
 }: HeaderNavbarProps) {
   const pathname = usePathname();
   const isSuperadmin = pathname?.startsWith("/superadmin");
+  const isHeadmaster = userRole === "KEPALA_MADRASAH";
 
   const [currentTime, setCurrentTime] = useState<string>("");
   const [currentDate, setCurrentDate] = useState<string>("");
@@ -102,10 +103,11 @@ export function HeaderNavbar({
   };
 
   useEffect(() => {
+    if (isHeadmaster) return;
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 30000); // Polling tiap 30 detik
     return () => clearInterval(interval);
-  }, []);
+  }, [isHeadmaster]);
 
   const handleApprovePermit = (permit: any) => {
     const typeLabel =
@@ -330,7 +332,8 @@ export function HeaderNavbar({
           </button>
         )}
 
-        {/* Notification Bell with Dynamic Badges */}
+        {/* Notification Bell with Dynamic Badges (Admin/Superadmin only) */}
+        {!isHeadmaster && (
         <div className="relative">
           <button
             type="button"
@@ -596,18 +599,32 @@ export function HeaderNavbar({
             </div>
           )}
         </div>
+        )}
 
         {/* User Profile Mini Badge */}
         <div className="flex items-center gap-2 pl-1 sm:pl-2 border-l border-border/60">
           <div className="size-8 rounded-full bg-gradient-to-br from-emerald-600 to-teal-800 text-white font-extrabold text-xs flex items-center justify-center shadow-xs">
-            {userName ? userName.charAt(0).toUpperCase() : isSuperadmin ? "S" : "O"}
+            {userName
+              ? userName.charAt(0).toUpperCase()
+              : isSuperadmin
+              ? "S"
+              : isHeadmaster
+              ? "K"
+              : "O"}
           </div>
           <div className="hidden sm:flex flex-col text-left">
             <span className="text-xs font-bold text-foreground leading-none">
-              {userName || (isSuperadmin ? "Superadministrator" : "Operator Madrasah")}
+              {userName ||
+                (isSuperadmin
+                  ? "Superadministrator"
+                  : isHeadmaster
+                  ? "Kepala Madrasah"
+                  : "Operator Madrasah")}
             </span>
             <span className="text-[10px] text-muted-foreground mt-0.5 leading-none">
-              {madrasahName || (isSuperadmin ? "Pusat Administrasi" : "Madrasah")}
+              {isHeadmaster
+                ? `Kepala Madrasah • ${madrasahName || "Madrasah"}`
+                : madrasahName || (isSuperadmin ? "Pusat Administrasi" : "Madrasah")}
             </span>
           </div>
         </div>
