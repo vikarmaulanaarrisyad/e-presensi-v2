@@ -878,7 +878,10 @@ export async function bulkRecordAttendance(input: BulkAttendanceInput) {
   }
 
   if (dbOperations.length > 0) {
-    await prisma.$transaction(dbOperations);
+    const CHUNK_SIZE = 25;
+    for (let i = 0; i < dbOperations.length; i += CHUNK_SIZE) {
+      await prisma.$transaction(dbOperations.slice(i, i + CHUNK_SIZE));
+    }
   }
 
   return {

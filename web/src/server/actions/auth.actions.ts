@@ -422,34 +422,37 @@ export async function resetPasswordWithTokenAction(input: {
     const newHash = await bcrypt.hash(parsed.data.newPassword, 10);
     const now = new Date();
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const claimed = await tx.passwordResetToken.updateMany({
-        where: {
-          id: record.id,
-          usedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { usedAt: now },
-      });
+    const updated = await prisma.$transaction(
+      async (tx) => {
+        const claimed = await tx.passwordResetToken.updateMany({
+          where: {
+            id: record.id,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        });
 
-      if (claimed.count !== 1) {
-        return false;
-      }
+        if (claimed.count !== 1) {
+          return false;
+        }
 
-      await tx.user.update({
-        where: { id: record.user.id },
-        data: { passwordHash: newHash },
-      });
+        await tx.user.update({
+          where: { id: record.user.id },
+          data: { passwordHash: newHash },
+        });
 
-      await tx.passwordResetToken.deleteMany({
-        where: {
-          userId: record.user.id,
-          id: { not: record.id },
-        },
-      });
+        await tx.passwordResetToken.deleteMany({
+          where: {
+            userId: record.user.id,
+            id: { not: record.id },
+          },
+        });
 
-      return true;
-    });
+        return true;
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
 
     if (!updated) {
       return { error: "Tautan reset ini sudah digunakan atau telah kedaluwarsa." };

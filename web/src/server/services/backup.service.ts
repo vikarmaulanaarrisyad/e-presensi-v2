@@ -99,6 +99,21 @@ function toBool(value: unknown, fallback = false): boolean {
   return fallback;
 }
 
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function toDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+const BULK_CREATE_CHUNK_SIZE = 500;
+const BATCH_UPDATE_CHUNK_SIZE = 25;
+
 /**
  * Mengambil ringkasan jumlah data saat ini di database (untuk tampilan dashboard Backup & Restore).
  */
@@ -485,15 +500,21 @@ export async function restoreDatabaseBackup(
     fingerprintSyncLogs: 0,
   };
 
+  const madrasahIdMap = new Map<string, string>();
+  const positionIdMap = new Map<string, string>();
+  const userIdMap = new Map<string, string>();
+  let scopedSourceMadrasahId = "";
+
+  // =========================================================================
+  // FASE 1: Metadata & Struktur Utama (Transaksi pendek & cepat)
+  // Menghindari interactive transaction panjang pada tabel besar (AttendanceLog)
+  // agar tidak terkena Prisma P2028 "Transaction not found" / timeout PgBouncer.
+  // =========================================================================
   await prisma.$transaction(
     async (tx: Prisma.TransactionClient) => {
-      const madrasahIdMap = new Map<string, string>();
-      const positionIdMap = new Map<string, string>();
-      const userIdMap = new Map<string, string>();
-
       if (isFullRestore) {
         // ============================================================
-        // FULL DATABASE RESTORE (SUPERADMIN ONLY)
+        // FULL DATABASE RESTORE (SUPERADMIN ONLY) - FASE 1
         // ============================================================
         if (mode === "REPLACE") {
           await tx.passwordResetToken.deleteMany({});
@@ -611,21 +632,22 @@ export async function restoreDatabaseBackup(
           restored.madrasahSettings++;
         }
 
-        // 3. Positions
+        // 3. Positions (pre-fetch existing untuk hindari N+1)
+        const existingPositions = await tx.position.findMany({
+          select: { id: true, madrasahId: true, name: true },
+        });
+        const posById = new Map(existingPositions.map((p) => [p.id, p]));
+        const posByKey = new Map(existingPositions.map((p) => [`${p.madrasahId}|${p.name}`, p]));
+        const positionsToCreate: Prisma.PositionCreateManyInput[] = [];
+
         for (const row of envelope.data.positions) {
           const backupId = String(row.id || "");
           const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
           const name = String(row.name || "").trim();
           if (!backupId || !mappedMadrasahId || !name) continue;
 
-          const existing = await tx.position.findFirst({
-            where: {
-              OR: [
-                { id: backupId },
-                { madrasahId: mappedMadrasahId, name },
-              ],
-            },
-          });
+          const key = `${mappedMadrasahId}|${name}`;
+          const existing = posById.get(backupId) ?? posByKey.get(key);
 
           const payload = {
             madrasahId: mappedMadrasahId,
@@ -640,15 +662,29 @@ export async function restoreDatabaseBackup(
             await tx.position.update({ where: { id: existing.id }, data: payload });
             positionIdMap.set(backupId, existing.id);
           } else {
-            const created = await tx.position.create({
-              data: { id: backupId, ...payload },
-            });
-            positionIdMap.set(backupId, created.id);
+            positionsToCreate.push({ id: backupId, ...payload });
+            positionIdMap.set(backupId, backupId);
+            const synthetic = { id: backupId, madrasahId: mappedMadrasahId, name };
+            posById.set(backupId, synthetic);
+            posByKey.set(key, synthetic);
           }
           restored.positions++;
         }
 
-        // 4. Holidays
+        for (const chunk of chunkArray(positionsToCreate, BULK_CREATE_CHUNK_SIZE)) {
+          await tx.position.createMany({ data: chunk, skipDuplicates: true });
+        }
+
+        // 4. Holidays (pre-fetch existing + bulk createMany)
+        const existingHolidays = await tx.holiday.findMany({
+          select: { id: true, madrasahId: true, name: true, date: true },
+        });
+        const holById = new Map(existingHolidays.map((h) => [h.id, h]));
+        const holByKey = new Map(
+          existingHolidays.map((h) => [`${h.madrasahId}|${h.name}|${toDateKey(h.date)}`, h])
+        );
+        const holidaysToCreate: Prisma.HolidayCreateManyInput[] = [];
+
         for (const row of envelope.data.holidays) {
           const backupId = String(row.id || "");
           const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
@@ -656,14 +692,8 @@ export async function restoreDatabaseBackup(
           const date = toDate(row.date);
           if (!mappedMadrasahId || !name || !date) continue;
 
-          const existing = await tx.holiday.findFirst({
-            where: {
-              OR: [
-                ...(backupId ? [{ id: backupId }] : []),
-                { madrasahId: mappedMadrasahId, name, date },
-              ],
-            },
-          });
+          const key = `${mappedMadrasahId}|${name}|${toDateKey(date)}`;
+          const existing = (backupId ? holById.get(backupId) : undefined) ?? holByKey.get(key);
 
           const payload = {
             madrasahId: mappedMadrasahId,
@@ -677,20 +707,32 @@ export async function restoreDatabaseBackup(
           if (existing) {
             await tx.holiday.update({ where: { id: existing.id }, data: payload });
           } else {
-            await tx.holiday.create({
-              data: { ...(backupId ? { id: backupId } : {}), ...payload },
-            });
+            holidaysToCreate.push({ ...(backupId ? { id: backupId } : {}), ...payload });
+            const synthetic = { id: backupId || key, madrasahId: mappedMadrasahId, name, date };
+            if (backupId) holById.set(backupId, synthetic);
+            holByKey.set(key, synthetic);
           }
           restored.holidays++;
         }
 
-        // 5. Users (termasuk SUPERADMIN & seluruh user madrasah)
+        for (const chunk of chunkArray(holidaysToCreate, BULK_CREATE_CHUNK_SIZE)) {
+          await tx.holiday.createMany({ data: chunk, skipDuplicates: true });
+        }
+
+        // 5. Users (pre-fetch existing + bulk createMany untuk user baru)
+        const existingUsers = await tx.user.findMany({
+          select: { id: true, email: true },
+        });
+        const userById = new Map(existingUsers.map((u) => [u.id, u]));
+        const userByEmail = new Map(existingUsers.map((u) => [u.email.toLowerCase(), u]));
+        const usersToCreate: Prisma.UserCreateManyInput[] = [];
+
         for (const row of envelope.data.users) {
           const backupId = String(row.id || "");
           const email = String(row.email || "").trim().toLowerCase();
           const name = String(row.name || "").trim();
           const passwordHash = String(row.passwordHash || "");
-          const role = (String(row.role || "TEACHER") as Role);
+          const role = String(row.role || "TEACHER") as Role;
           if (!backupId || !email || !name || !passwordHash) continue;
 
           const mappedMadrasahId =
@@ -707,14 +749,7 @@ export async function restoreDatabaseBackup(
             ? positionIdMap.get(String(row.positionId)) ?? null
             : null;
 
-          const existing = await tx.user.findFirst({
-            where: {
-              OR: [
-                { id: backupId },
-                { email: { equals: email, mode: "insensitive" } },
-              ],
-            },
-          });
+          const existing = userById.get(backupId) ?? userByEmail.get(email);
 
           const payload = {
             madrasahId: mappedMadrasahId,
@@ -744,165 +779,25 @@ export async function restoreDatabaseBackup(
             await tx.user.update({ where: { id: existing.id }, data: payload });
             userIdMap.set(backupId, existing.id);
           } else {
-            const created = await tx.user.create({
-              data: {
-                id: backupId,
-                ...payload,
-                createdAt: toRequiredDate(row.createdAt),
-              },
+            usersToCreate.push({
+              id: backupId,
+              ...payload,
+              createdAt: toRequiredDate(row.createdAt),
             });
-            userIdMap.set(backupId, created.id);
+            userIdMap.set(backupId, backupId);
+            const synthetic = { id: backupId, email };
+            userById.set(backupId, synthetic);
+            userByEmail.set(email, synthetic);
           }
           restored.users++;
         }
 
-        // 6. AttendanceLogs
-        for (const row of envelope.data.attendanceLogs) {
-          const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
-          const mappedUserId = userIdMap.get(String(row.userId || ""));
-          const date = toDate(row.date);
-          if (!mappedMadrasahId || !mappedUserId || !date) continue;
-
-          const payload = {
-            madrasahId: mappedMadrasahId,
-            checkInTime: toDate(row.checkInTime),
-            checkInLat: toNum(row.checkInLat),
-            checkInLng: toNum(row.checkInLng),
-            checkInDistance: toNum(row.checkInDistance),
-            checkInPhotoUrl: toStr(row.checkInPhotoUrl),
-            checkOutTime: toDate(row.checkOutTime),
-            checkOutLat: toNum(row.checkOutLat),
-            checkOutLng: toNum(row.checkOutLng),
-            checkOutDistance: toNum(row.checkOutDistance),
-            checkOutPhotoUrl: toStr(row.checkOutPhotoUrl),
-            status: (String(row.status || "PRESENT") as AttendanceStatus),
-            notes: toStr(row.notes),
-          };
-
-          await tx.attendanceLog.upsert({
-            where: { userId_date: { userId: mappedUserId, date } },
-            update: payload,
-            create: {
-              userId: mappedUserId,
-              date,
-              ...payload,
-            },
-          });
-          restored.attendanceLogs++;
-        }
-
-        // 7. TeachingJournals
-        for (const row of envelope.data.teachingJournals) {
-          const backupId = String(row.id || "");
-          const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
-          const mappedUserId = userIdMap.get(String(row.userId || ""));
-          const date = toDate(row.date);
-          if (!mappedMadrasahId || !mappedUserId || !date) continue;
-
-          const payload = {
-            madrasahId: mappedMadrasahId,
-            userId: mappedUserId,
-            date,
-            className: String(row.className || "-"),
-            subjectName: String(row.subjectName || "-"),
-            sessionHours: String(row.sessionHours || "-"),
-            topicTitle: String(row.topicTitle || "-"),
-            activities: String(row.activities || "-"),
-            studentPresence: toStr(row.studentPresence),
-            notes: toStr(row.notes),
-            photoUrl: toStr(row.photoUrl),
-          };
-
-          const existing = backupId
-            ? await tx.teachingJournal.findUnique({ where: { id: backupId } })
-            : null;
-
-          if (existing) {
-            await tx.teachingJournal.update({ where: { id: existing.id }, data: payload });
-          } else {
-            await tx.teachingJournal.create({
-              data: { ...(backupId ? { id: backupId } : {}), ...payload },
-            });
-          }
-          restored.teachingJournals++;
-        }
-
-        // 8. PermitRequests
-        for (const row of envelope.data.permitRequests) {
-          const backupId = String(row.id || "");
-          const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
-          const mappedUserId = userIdMap.get(String(row.userId || ""));
-          const startDate = toDate(row.startDate);
-          const endDate = toDate(row.endDate);
-          if (!mappedMadrasahId || !mappedUserId || !startDate || !endDate) continue;
-
-          const mappedApprovedById = row.approvedById
-            ? userIdMap.get(String(row.approvedById)) ?? null
-            : null;
-
-          const payload = {
-            madrasahId: mappedMadrasahId,
-            userId: mappedUserId,
-            type: (String(row.type || "PERMIT") as PermitType),
-            status: (String(row.status || "PENDING") as PermitStatus),
-            startDate,
-            endDate,
-            totalDays: toNum(row.totalDays) ?? 1,
-            notes: String(row.notes || ""),
-            attachmentUrl: toStr(row.attachmentUrl),
-            rejectionReason: toStr(row.rejectionReason),
-            approvedById: mappedApprovedById,
-            approvedAt: toDate(row.approvedAt),
-          };
-
-          const existing = backupId
-            ? await tx.permitRequest.findUnique({ where: { id: backupId } })
-            : null;
-
-          if (existing) {
-            await tx.permitRequest.update({ where: { id: existing.id }, data: payload });
-          } else {
-            await tx.permitRequest.create({
-              data: { ...(backupId ? { id: backupId } : {}), ...payload },
-            });
-          }
-          restored.permitRequests++;
-        }
-
-        // 9. FingerprintSyncLogs
-        for (const row of envelope.data.fingerprintSyncLogs) {
-          const backupId = String(row.id || "");
-          const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
-          if (!mappedMadrasahId) continue;
-
-          const payload = {
-            madrasahId: mappedMadrasahId,
-            syncedAt: toRequiredDate(row.syncedAt),
-            totalRecords: toNum(row.totalRecords) ?? 0,
-            insertedCount: toNum(row.insertedCount) ?? 0,
-            updatedCount: toNum(row.updatedCount) ?? 0,
-            ignoredCount: toNum(row.ignoredCount) ?? 0,
-            status: String(row.status || "SUCCESS"),
-            message: toStr(row.message),
-            source: String(row.source || "AGENT"),
-          };
-
-          const existing = backupId
-            ? await tx.fingerprintSyncLog.findUnique({ where: { id: backupId } })
-            : null;
-
-          if (existing) {
-            await tx.fingerprintSyncLog.update({ where: { id: existing.id }, data: payload });
-          } else {
-            await tx.fingerprintSyncLog.create({
-              data: { ...(backupId ? { id: backupId } : {}), ...payload },
-            });
-          }
-          restored.fingerprintSyncLogs++;
+        for (const chunk of chunkArray(usersToCreate, 200)) {
+          await tx.user.createMany({ data: chunk, skipDuplicates: true });
         }
       } else {
         // ============================================================
-        // SCOPED MADRASAH RESTORE (STRICT TENANT ISOLATION + ID REMAPPING)
+        // SCOPED MADRASAH RESTORE (STRICT TENANT ISOLATION + ID REMAPPING) - FASE 1
         // ============================================================
         const targetMadrasahId = options.targetMadrasahId!;
         const targetMadrasah = await tx.madrasah.findUnique({
@@ -923,6 +818,7 @@ export async function restoreDatabaseBackup(
         }
 
         const sourceMadrasahId = String(sourceMadrasah.id || "");
+        scopedSourceMadrasahId = sourceMadrasahId;
         madrasahIdMap.set(sourceMadrasahId, targetMadrasahId);
 
         if (mode === "REPLACE") {
@@ -1001,17 +897,21 @@ export async function restoreDatabaseBackup(
           restored.madrasahSettings = 1;
         }
 
-        // 3. Positions
+        // 3. Positions (pre-fetch existing + bulk createMany dengan UUID baru)
+        const existingPositions = await tx.position.findMany({
+          where: { madrasahId: targetMadrasahId },
+          select: { id: true, name: true },
+        });
+        const posByName = new Map(existingPositions.map((p) => [p.name, p]));
+        const positionsToCreate: Prisma.PositionCreateManyInput[] = [];
+
         for (const row of envelope.data.positions) {
           if (String(row.madrasahId) !== sourceMadrasahId) continue;
           const backupId = String(row.id || "");
           const name = String(row.name || "").trim();
           if (!backupId || !name) continue;
 
-          const existing = await tx.position.findFirst({
-            where: { madrasahId: targetMadrasahId, name },
-          });
-
+          const existing = posByName.get(name);
           const payload = {
             madrasahId: targetMadrasahId,
             name,
@@ -1025,22 +925,36 @@ export async function restoreDatabaseBackup(
             await tx.position.update({ where: { id: existing.id }, data: payload });
             positionIdMap.set(backupId, existing.id);
           } else {
-            const created = await tx.position.create({ data: payload });
-            positionIdMap.set(backupId, created.id);
+            const newId = crypto.randomUUID();
+            positionsToCreate.push({ id: newId, ...payload });
+            positionIdMap.set(backupId, newId);
+            posByName.set(name, { id: newId, name });
           }
           restored.positions++;
         }
 
-        // 4. Holidays
+        for (const chunk of chunkArray(positionsToCreate, BULK_CREATE_CHUNK_SIZE)) {
+          await tx.position.createMany({ data: chunk, skipDuplicates: true });
+        }
+
+        // 4. Holidays (pre-fetch existing + bulk createMany)
+        const existingHolidays = await tx.holiday.findMany({
+          where: { madrasahId: targetMadrasahId },
+          select: { id: true, name: true, date: true },
+        });
+        const holByKey = new Map(
+          existingHolidays.map((h) => [`${h.name}|${toDateKey(h.date)}`, h])
+        );
+        const holidaysToCreate: Prisma.HolidayCreateManyInput[] = [];
+
         for (const row of envelope.data.holidays) {
           if (String(row.madrasahId) !== sourceMadrasahId) continue;
           const name = String(row.name || "").trim();
           const date = toDate(row.date);
           if (!name || !date) continue;
 
-          const existing = await tx.holiday.findFirst({
-            where: { madrasahId: targetMadrasahId, name, date },
-          });
+          const key = `${name}|${toDateKey(date)}`;
+          const existing = holByKey.get(key);
 
           const payload = {
             madrasahId: targetMadrasahId,
@@ -1054,26 +968,59 @@ export async function restoreDatabaseBackup(
           if (existing) {
             await tx.holiday.update({ where: { id: existing.id }, data: payload });
           } else {
-            await tx.holiday.create({ data: payload });
+            holidaysToCreate.push(payload);
+            holByKey.set(key, { id: key, name, date });
           }
           restored.holidays++;
         }
 
-        // 5. Users (hanya milik madrasah sumber, bukan SUPERADMIN)
-        for (const row of envelope.data.users) {
-          if (String(row.madrasahId) !== sourceMadrasahId) continue;
-          const role = String(row.role || "TEACHER") as Role;
-          if (role === "SUPERADMIN") continue;
+        for (const chunk of chunkArray(holidaysToCreate, BULK_CREATE_CHUNK_SIZE)) {
+          await tx.holiday.createMany({ data: chunk, skipDuplicates: true });
+        }
 
+        // 5. Users (hanya milik madrasah sumber, bukan SUPERADMIN; pre-fetch email conflict dalam batch)
+        const scopedUserRows = envelope.data.users.filter((row) => {
+          if (String(row.madrasahId) !== sourceMadrasahId) return false;
+          return String(row.role || "TEACHER") !== "SUPERADMIN";
+        });
+
+        const uniqueEmails = Array.from(
+          new Set(
+            scopedUserRows
+              .map((row) => String(row.email || "").trim().toLowerCase())
+              .filter(Boolean)
+          )
+        );
+
+        const existingEmailMap = new Map<
+          string,
+          { id: string; email: string; role: Role; madrasahId: string | null }
+        >();
+        for (const emailChunk of chunkArray(uniqueEmails, 100)) {
+          const found = await tx.user.findMany({
+            where: {
+              OR: emailChunk.map((email) => ({
+                email: { equals: email, mode: "insensitive" },
+              })),
+            },
+            select: { id: true, email: true, role: true, madrasahId: true },
+          });
+          for (const u of found) {
+            existingEmailMap.set(u.email.toLowerCase(), u);
+          }
+        }
+
+        const usersToCreate: Prisma.UserCreateManyInput[] = [];
+
+        for (const row of scopedUserRows) {
+          const role = String(row.role || "TEACHER") as Role;
           const backupId = String(row.id || "");
           const email = String(row.email || "").trim().toLowerCase();
           const name = String(row.name || "").trim();
           const passwordHash = String(row.passwordHash || "");
           if (!backupId || !email || !name || !passwordHash) continue;
 
-          const existingByEmail = await tx.user.findFirst({
-            where: { email: { equals: email, mode: "insensitive" } },
-          });
+          const existingByEmail = existingEmailMap.get(email);
 
           // Proteksi lintas tenant: jangan timpa akun milik madrasah lain atau Superadmin!
           if (
@@ -1119,182 +1066,698 @@ export async function restoreDatabaseBackup(
             await tx.user.update({ where: { id: existingByEmail.id }, data: payload });
             userIdMap.set(backupId, existingByEmail.id);
           } else {
-            const created = await tx.user.create({
-              data: {
-                ...payload,
-                createdAt: toRequiredDate(row.createdAt),
-              },
+            const newId = crypto.randomUUID();
+            usersToCreate.push({
+              id: newId,
+              ...payload,
+              createdAt: toRequiredDate(row.createdAt),
             });
-            userIdMap.set(backupId, created.id);
+            userIdMap.set(backupId, newId);
+            existingEmailMap.set(email, {
+              id: newId,
+              email,
+              role,
+              madrasahId: targetMadrasahId,
+            });
           }
           restored.users++;
         }
 
-        // 6. AttendanceLogs
-        for (const row of envelope.data.attendanceLogs) {
-          if (String(row.madrasahId) !== sourceMadrasahId) continue;
-          const mappedUserId = userIdMap.get(String(row.userId || ""));
-          const date = toDate(row.date);
-          if (!mappedUserId || !date) continue;
-
-          const payload = {
-            madrasahId: targetMadrasahId,
-            checkInTime: toDate(row.checkInTime),
-            checkInLat: toNum(row.checkInLat),
-            checkInLng: toNum(row.checkInLng),
-            checkInDistance: toNum(row.checkInDistance),
-            checkInPhotoUrl: toStr(row.checkInPhotoUrl),
-            checkOutTime: toDate(row.checkOutTime),
-            checkOutLat: toNum(row.checkOutLat),
-            checkOutLng: toNum(row.checkOutLng),
-            checkOutDistance: toNum(row.checkOutDistance),
-            checkOutPhotoUrl: toStr(row.checkOutPhotoUrl),
-            status: String(row.status || "PRESENT") as AttendanceStatus,
-            notes: toStr(row.notes),
-          };
-
-          await tx.attendanceLog.upsert({
-            where: { userId_date: { userId: mappedUserId, date } },
-            update: payload,
-            create: { userId: mappedUserId, date, ...payload },
-          });
-          restored.attendanceLogs++;
-        }
-
-        // 7. TeachingJournals
-        for (const row of envelope.data.teachingJournals) {
-          if (String(row.madrasahId) !== sourceMadrasahId) continue;
-          const mappedUserId = userIdMap.get(String(row.userId || ""));
-          const date = toDate(row.date);
-          if (!mappedUserId || !date) continue;
-
-          const topicTitle = String(row.topicTitle || "-");
-          const className = String(row.className || "-");
-          const subjectName = String(row.subjectName || "-");
-
-          const existing =
-            mode === "MERGE"
-              ? await tx.teachingJournal.findFirst({
-                  where: {
-                    madrasahId: targetMadrasahId,
-                    userId: mappedUserId,
-                    date,
-                    className,
-                    subjectName,
-                    topicTitle,
-                  },
-                })
-              : null;
-
-          const payload = {
-            madrasahId: targetMadrasahId,
-            userId: mappedUserId,
-            date,
-            className,
-            subjectName,
-            sessionHours: String(row.sessionHours || "-"),
-            topicTitle,
-            activities: String(row.activities || "-"),
-            studentPresence: toStr(row.studentPresence),
-            notes: toStr(row.notes),
-            photoUrl: toStr(row.photoUrl),
-          };
-
-          if (existing) {
-            await tx.teachingJournal.update({ where: { id: existing.id }, data: payload });
-          } else {
-            await tx.teachingJournal.create({ data: payload });
-          }
-          restored.teachingJournals++;
-        }
-
-        // 8. PermitRequests
-        for (const row of envelope.data.permitRequests) {
-          if (String(row.madrasahId) !== sourceMadrasahId) continue;
-          const mappedUserId = userIdMap.get(String(row.userId || ""));
-          const startDate = toDate(row.startDate);
-          const endDate = toDate(row.endDate);
-          if (!mappedUserId || !startDate || !endDate) continue;
-
-          const type = String(row.type || "PERMIT") as PermitType;
-          const mappedApprovedById = row.approvedById
-            ? userIdMap.get(String(row.approvedById)) ?? null
-            : null;
-
-          const existing =
-            mode === "MERGE"
-              ? await tx.permitRequest.findFirst({
-                  where: {
-                    madrasahId: targetMadrasahId,
-                    userId: mappedUserId,
-                    startDate,
-                    endDate,
-                    type,
-                  },
-                })
-              : null;
-
-          const payload = {
-            madrasahId: targetMadrasahId,
-            userId: mappedUserId,
-            type,
-            status: String(row.status || "PENDING") as PermitStatus,
-            startDate,
-            endDate,
-            totalDays: toNum(row.totalDays) ?? 1,
-            notes: String(row.notes || ""),
-            attachmentUrl: toStr(row.attachmentUrl),
-            rejectionReason: toStr(row.rejectionReason),
-            approvedById: mappedApprovedById,
-            approvedAt: toDate(row.approvedAt),
-          };
-
-          if (existing) {
-            await tx.permitRequest.update({ where: { id: existing.id }, data: payload });
-          } else {
-            await tx.permitRequest.create({ data: payload });
-          }
-          restored.permitRequests++;
-        }
-
-        // 9. FingerprintSyncLogs
-        for (const row of envelope.data.fingerprintSyncLogs) {
-          if (String(row.madrasahId) !== sourceMadrasahId) continue;
-          const syncedAt = toRequiredDate(row.syncedAt);
-
-          const existing =
-            mode === "MERGE"
-              ? await tx.fingerprintSyncLog.findFirst({
-                  where: { madrasahId: targetMadrasahId, syncedAt },
-                })
-              : null;
-
-          const payload = {
-            madrasahId: targetMadrasahId,
-            syncedAt,
-            totalRecords: toNum(row.totalRecords) ?? 0,
-            insertedCount: toNum(row.insertedCount) ?? 0,
-            updatedCount: toNum(row.updatedCount) ?? 0,
-            ignoredCount: toNum(row.ignoredCount) ?? 0,
-            status: String(row.status || "SUCCESS"),
-            message: toStr(row.message),
-            source: String(row.source || "AGENT"),
-          };
-
-          if (existing) {
-            await tx.fingerprintSyncLog.update({ where: { id: existing.id }, data: payload });
-          } else {
-            await tx.fingerprintSyncLog.create({ data: payload });
-          }
-          restored.fingerprintSyncLogs++;
+        for (const chunk of chunkArray(usersToCreate, 200)) {
+          await tx.user.createMany({ data: chunk, skipDuplicates: true });
         }
       }
     },
     {
-      maxWait: 15000,
-      timeout: 120000,
+      maxWait: 20000,
+      timeout: 60000,
     }
   );
+
+  // =========================================================================
+  // FASE 2: Tabel Transaksional Bervolume Besar (Bulk createMany + Batch Update)
+  // Dijalankan di luar interactive transaction tunggal agar cepat & kebal timeout
+  // pada jaringan remote database / PgBouncer cPanel DomaiNesia.
+  // =========================================================================
+  if (isFullRestore) {
+    // 6. AttendanceLogs (deduplikasi per userId + date, lalu bulk insert / chunked update)
+    const dedupedLogs = new Map<
+      string,
+      {
+        userId: string;
+        date: Date;
+        payload: {
+          madrasahId: string;
+          checkInTime: Date | null;
+          checkInLat: number | null;
+          checkInLng: number | null;
+          checkInDistance: number | null;
+          checkInPhotoUrl: string | null;
+          checkOutTime: Date | null;
+          checkOutLat: number | null;
+          checkOutLng: number | null;
+          checkOutDistance: number | null;
+          checkOutPhotoUrl: string | null;
+          status: AttendanceStatus;
+          notes: string | null;
+        };
+      }
+    >();
+
+    for (const row of envelope.data.attendanceLogs) {
+      const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
+      const mappedUserId = userIdMap.get(String(row.userId || ""));
+      const date = toDate(row.date);
+      if (!mappedMadrasahId || !mappedUserId || !date) continue;
+
+      const key = `${mappedUserId}|${toDateKey(date)}`;
+      dedupedLogs.set(key, {
+        userId: mappedUserId,
+        date,
+        payload: {
+          madrasahId: mappedMadrasahId,
+          checkInTime: toDate(row.checkInTime),
+          checkInLat: toNum(row.checkInLat),
+          checkInLng: toNum(row.checkInLng),
+          checkInDistance: toNum(row.checkInDistance),
+          checkInPhotoUrl: toStr(row.checkInPhotoUrl),
+          checkOutTime: toDate(row.checkOutTime),
+          checkOutLat: toNum(row.checkOutLat),
+          checkOutLng: toNum(row.checkOutLng),
+          checkOutDistance: toNum(row.checkOutDistance),
+          checkOutPhotoUrl: toStr(row.checkOutPhotoUrl),
+          status: String(row.status || "PRESENT") as AttendanceStatus,
+          notes: toStr(row.notes),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate: Prisma.AttendanceLogCreateManyInput[] = Array.from(dedupedLogs.values()).map(
+        (item) => ({
+          userId: item.userId,
+          date: item.date,
+          ...item.payload,
+        })
+      );
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.attendanceLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.attendanceLogs = toCreate.length;
+    } else if (dedupedLogs.size > 0) {
+      const involvedUserIds = Array.from(new Set(Array.from(dedupedLogs.values()).map((i) => i.userId)));
+      const existingLogMap = new Map<string, string>();
+      for (const userChunk of chunkArray(involvedUserIds, 500)) {
+        const found = await prisma.attendanceLog.findMany({
+          where: { userId: { in: userChunk } },
+          select: { id: true, userId: true, date: true },
+        });
+        for (const f of found) {
+          existingLogMap.set(`${f.userId}|${toDateKey(f.date)}`, f.id);
+        }
+      }
+
+      const toCreate: Prisma.AttendanceLogCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.AttendanceLogUncheckedUpdateInput }> = [];
+
+      for (const [key, item] of dedupedLogs.entries()) {
+        const existingId = existingLogMap.get(key);
+        if (existingId) {
+          toUpdate.push({ id: existingId, data: item.payload });
+        } else {
+          toCreate.push({ userId: item.userId, date: item.date, ...item.payload });
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.attendanceLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.attendanceLog.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.attendanceLogs = toCreate.length + toUpdate.length;
+    }
+
+    // 7. TeachingJournals (Full Restore)
+    const preparedJournals: Array<{
+      backupId: string;
+      payload: Omit<Prisma.TeachingJournalCreateManyInput, "id">;
+    }> = [];
+    for (const row of envelope.data.teachingJournals) {
+      const backupId = String(row.id || "");
+      const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
+      const mappedUserId = userIdMap.get(String(row.userId || ""));
+      const date = toDate(row.date);
+      if (!mappedMadrasahId || !mappedUserId || !date) continue;
+
+      preparedJournals.push({
+        backupId,
+        payload: {
+          madrasahId: mappedMadrasahId,
+          userId: mappedUserId,
+          date,
+          className: String(row.className || "-"),
+          subjectName: String(row.subjectName || "-"),
+          sessionHours: String(row.sessionHours || "-"),
+          topicTitle: String(row.topicTitle || "-"),
+          activities: String(row.activities || "-"),
+          studentPresence: toStr(row.studentPresence),
+          notes: toStr(row.notes),
+          photoUrl: toStr(row.photoUrl),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate: Prisma.TeachingJournalCreateManyInput[] = preparedJournals.map((j) => ({
+        ...(j.backupId ? { id: j.backupId } : {}),
+        ...j.payload,
+      }));
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.teachingJournal.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.teachingJournals = toCreate.length;
+    } else if (preparedJournals.length > 0) {
+      const ids = preparedJournals.map((j) => j.backupId).filter(Boolean);
+      const existingIds = new Set<string>();
+      for (const idChunk of chunkArray(ids, 500)) {
+        const found = await prisma.teachingJournal.findMany({
+          where: { id: { in: idChunk } },
+          select: { id: true },
+        });
+        for (const f of found) existingIds.add(f.id);
+      }
+
+      const toCreate: Prisma.TeachingJournalCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.TeachingJournalUncheckedUpdateInput }> = [];
+
+      for (const j of preparedJournals) {
+        if (j.backupId && existingIds.has(j.backupId)) {
+          toUpdate.push({ id: j.backupId, data: j.payload });
+        } else {
+          toCreate.push({ ...(j.backupId ? { id: j.backupId } : {}), ...j.payload });
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.teachingJournal.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.teachingJournal.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.teachingJournals = toCreate.length + toUpdate.length;
+    }
+
+    // 8. PermitRequests (Full Restore)
+    const preparedPermits: Array<{
+      backupId: string;
+      payload: Omit<Prisma.PermitRequestCreateManyInput, "id">;
+    }> = [];
+    for (const row of envelope.data.permitRequests) {
+      const backupId = String(row.id || "");
+      const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
+      const mappedUserId = userIdMap.get(String(row.userId || ""));
+      const startDate = toDate(row.startDate);
+      const endDate = toDate(row.endDate);
+      if (!mappedMadrasahId || !mappedUserId || !startDate || !endDate) continue;
+
+      const mappedApprovedById = row.approvedById
+        ? userIdMap.get(String(row.approvedById)) ?? null
+        : null;
+
+      preparedPermits.push({
+        backupId,
+        payload: {
+          madrasahId: mappedMadrasahId,
+          userId: mappedUserId,
+          type: String(row.type || "PERMIT") as PermitType,
+          status: String(row.status || "PENDING") as PermitStatus,
+          startDate,
+          endDate,
+          totalDays: toNum(row.totalDays) ?? 1,
+          notes: String(row.notes || ""),
+          attachmentUrl: toStr(row.attachmentUrl),
+          rejectionReason: toStr(row.rejectionReason),
+          approvedById: mappedApprovedById,
+          approvedAt: toDate(row.approvedAt),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate: Prisma.PermitRequestCreateManyInput[] = preparedPermits.map((p) => ({
+        ...(p.backupId ? { id: p.backupId } : {}),
+        ...p.payload,
+      }));
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.permitRequest.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.permitRequests = toCreate.length;
+    } else if (preparedPermits.length > 0) {
+      const ids = preparedPermits.map((p) => p.backupId).filter(Boolean);
+      const existingIds = new Set<string>();
+      for (const idChunk of chunkArray(ids, 500)) {
+        const found = await prisma.permitRequest.findMany({
+          where: { id: { in: idChunk } },
+          select: { id: true },
+        });
+        for (const f of found) existingIds.add(f.id);
+      }
+
+      const toCreate: Prisma.PermitRequestCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.PermitRequestUncheckedUpdateInput }> = [];
+
+      for (const p of preparedPermits) {
+        if (p.backupId && existingIds.has(p.backupId)) {
+          toUpdate.push({ id: p.backupId, data: p.payload });
+        } else {
+          toCreate.push({ ...(p.backupId ? { id: p.backupId } : {}), ...p.payload });
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.permitRequest.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.permitRequest.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.permitRequests = toCreate.length + toUpdate.length;
+    }
+
+    // 9. FingerprintSyncLogs (Full Restore)
+    const preparedFpLogs: Array<{
+      backupId: string;
+      payload: Omit<Prisma.FingerprintSyncLogCreateManyInput, "id">;
+    }> = [];
+    for (const row of envelope.data.fingerprintSyncLogs) {
+      const backupId = String(row.id || "");
+      const mappedMadrasahId = madrasahIdMap.get(String(row.madrasahId || ""));
+      if (!mappedMadrasahId) continue;
+
+      preparedFpLogs.push({
+        backupId,
+        payload: {
+          madrasahId: mappedMadrasahId,
+          syncedAt: toRequiredDate(row.syncedAt),
+          totalRecords: toNum(row.totalRecords) ?? 0,
+          insertedCount: toNum(row.insertedCount) ?? 0,
+          updatedCount: toNum(row.updatedCount) ?? 0,
+          ignoredCount: toNum(row.ignoredCount) ?? 0,
+          status: String(row.status || "SUCCESS"),
+          message: toStr(row.message),
+          source: String(row.source || "AGENT"),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate: Prisma.FingerprintSyncLogCreateManyInput[] = preparedFpLogs.map((l) => ({
+        ...(l.backupId ? { id: l.backupId } : {}),
+        ...l.payload,
+      }));
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.fingerprintSyncLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.fingerprintSyncLogs = toCreate.length;
+    } else if (preparedFpLogs.length > 0) {
+      const ids = preparedFpLogs.map((l) => l.backupId).filter(Boolean);
+      const existingIds = new Set<string>();
+      for (const idChunk of chunkArray(ids, 500)) {
+        const found = await prisma.fingerprintSyncLog.findMany({
+          where: { id: { in: idChunk } },
+          select: { id: true },
+        });
+        for (const f of found) existingIds.add(f.id);
+      }
+
+      const toCreate: Prisma.FingerprintSyncLogCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.FingerprintSyncLogUncheckedUpdateInput }> = [];
+
+      for (const l of preparedFpLogs) {
+        if (l.backupId && existingIds.has(l.backupId)) {
+          toUpdate.push({ id: l.backupId, data: l.payload });
+        } else {
+          toCreate.push({ ...(l.backupId ? { id: l.backupId } : {}), ...l.payload });
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.fingerprintSyncLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.fingerprintSyncLog.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.fingerprintSyncLogs = toCreate.length + toUpdate.length;
+    }
+  } else {
+    const targetMadrasahId = options.targetMadrasahId!;
+    const sourceMadrasahId = scopedSourceMadrasahId;
+
+    // 6. AttendanceLogs (Scoped Restore)
+    const dedupedLogs = new Map<
+      string,
+      {
+        userId: string;
+        date: Date;
+        payload: {
+          madrasahId: string;
+          checkInTime: Date | null;
+          checkInLat: number | null;
+          checkInLng: number | null;
+          checkInDistance: number | null;
+          checkInPhotoUrl: string | null;
+          checkOutTime: Date | null;
+          checkOutLat: number | null;
+          checkOutLng: number | null;
+          checkOutDistance: number | null;
+          checkOutPhotoUrl: string | null;
+          status: AttendanceStatus;
+          notes: string | null;
+        };
+      }
+    >();
+
+    for (const row of envelope.data.attendanceLogs) {
+      if (String(row.madrasahId) !== sourceMadrasahId) continue;
+      const mappedUserId = userIdMap.get(String(row.userId || ""));
+      const date = toDate(row.date);
+      if (!mappedUserId || !date) continue;
+
+      const key = `${mappedUserId}|${toDateKey(date)}`;
+      dedupedLogs.set(key, {
+        userId: mappedUserId,
+        date,
+        payload: {
+          madrasahId: targetMadrasahId,
+          checkInTime: toDate(row.checkInTime),
+          checkInLat: toNum(row.checkInLat),
+          checkInLng: toNum(row.checkInLng),
+          checkInDistance: toNum(row.checkInDistance),
+          checkInPhotoUrl: toStr(row.checkInPhotoUrl),
+          checkOutTime: toDate(row.checkOutTime),
+          checkOutLat: toNum(row.checkOutLat),
+          checkOutLng: toNum(row.checkOutLng),
+          checkOutDistance: toNum(row.checkOutDistance),
+          checkOutPhotoUrl: toStr(row.checkOutPhotoUrl),
+          status: String(row.status || "PRESENT") as AttendanceStatus,
+          notes: toStr(row.notes),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate: Prisma.AttendanceLogCreateManyInput[] = Array.from(dedupedLogs.values()).map(
+        (item) => ({
+          userId: item.userId,
+          date: item.date,
+          ...item.payload,
+        })
+      );
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.attendanceLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.attendanceLogs = toCreate.length;
+    } else if (dedupedLogs.size > 0) {
+      const involvedUserIds = Array.from(new Set(Array.from(dedupedLogs.values()).map((i) => i.userId)));
+      const existingLogMap = new Map<string, string>();
+      for (const userChunk of chunkArray(involvedUserIds, 500)) {
+        const found = await prisma.attendanceLog.findMany({
+          where: { userId: { in: userChunk } },
+          select: { id: true, userId: true, date: true },
+        });
+        for (const f of found) {
+          existingLogMap.set(`${f.userId}|${toDateKey(f.date)}`, f.id);
+        }
+      }
+
+      const toCreate: Prisma.AttendanceLogCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.AttendanceLogUncheckedUpdateInput }> = [];
+
+      for (const [key, item] of dedupedLogs.entries()) {
+        const existingId = existingLogMap.get(key);
+        if (existingId) {
+          toUpdate.push({ id: existingId, data: item.payload });
+        } else {
+          toCreate.push({ userId: item.userId, date: item.date, ...item.payload });
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.attendanceLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.attendanceLog.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.attendanceLogs = toCreate.length + toUpdate.length;
+    }
+
+    // 7. TeachingJournals (Scoped Restore)
+    const preparedJournals: Array<{
+      key: string;
+      payload: Prisma.TeachingJournalCreateManyInput;
+    }> = [];
+    for (const row of envelope.data.teachingJournals) {
+      if (String(row.madrasahId) !== sourceMadrasahId) continue;
+      const mappedUserId = userIdMap.get(String(row.userId || ""));
+      const date = toDate(row.date);
+      if (!mappedUserId || !date) continue;
+
+      const topicTitle = String(row.topicTitle || "-");
+      const className = String(row.className || "-");
+      const subjectName = String(row.subjectName || "-");
+
+      preparedJournals.push({
+        key: `${mappedUserId}|${toDateKey(date)}|${className}|${subjectName}|${topicTitle}`,
+        payload: {
+          madrasahId: targetMadrasahId,
+          userId: mappedUserId,
+          date,
+          className,
+          subjectName,
+          sessionHours: String(row.sessionHours || "-"),
+          topicTitle,
+          activities: String(row.activities || "-"),
+          studentPresence: toStr(row.studentPresence),
+          notes: toStr(row.notes),
+          photoUrl: toStr(row.photoUrl),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate = preparedJournals.map((j) => j.payload);
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.teachingJournal.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.teachingJournals = toCreate.length;
+    } else if (preparedJournals.length > 0) {
+      const existingJournals = await prisma.teachingJournal.findMany({
+        where: { madrasahId: targetMadrasahId },
+        select: {
+          id: true,
+          userId: true,
+          date: true,
+          className: true,
+          subjectName: true,
+          topicTitle: true,
+        },
+      });
+      const existingJournalMap = new Map(
+        existingJournals.map((j) => [
+          `${j.userId}|${toDateKey(j.date)}|${j.className}|${j.subjectName}|${j.topicTitle}`,
+          j.id,
+        ])
+      );
+
+      const toCreate: Prisma.TeachingJournalCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.TeachingJournalUncheckedUpdateInput }> = [];
+
+      for (const j of preparedJournals) {
+        const existingId = existingJournalMap.get(j.key);
+        if (existingId) {
+          toUpdate.push({ id: existingId, data: j.payload });
+        } else {
+          toCreate.push(j.payload);
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.teachingJournal.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.teachingJournal.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.teachingJournals = toCreate.length + toUpdate.length;
+    }
+
+    // 8. PermitRequests (Scoped Restore)
+    const preparedPermits: Array<{
+      key: string;
+      payload: Prisma.PermitRequestCreateManyInput;
+    }> = [];
+    for (const row of envelope.data.permitRequests) {
+      if (String(row.madrasahId) !== sourceMadrasahId) continue;
+      const mappedUserId = userIdMap.get(String(row.userId || ""));
+      const startDate = toDate(row.startDate);
+      const endDate = toDate(row.endDate);
+      if (!mappedUserId || !startDate || !endDate) continue;
+
+      const type = String(row.type || "PERMIT") as PermitType;
+      const mappedApprovedById = row.approvedById
+        ? userIdMap.get(String(row.approvedById)) ?? null
+        : null;
+
+      preparedPermits.push({
+        key: `${mappedUserId}|${toDateKey(startDate)}|${toDateKey(endDate)}|${type}`,
+        payload: {
+          madrasahId: targetMadrasahId,
+          userId: mappedUserId,
+          type,
+          status: String(row.status || "PENDING") as PermitStatus,
+          startDate,
+          endDate,
+          totalDays: toNum(row.totalDays) ?? 1,
+          notes: String(row.notes || ""),
+          attachmentUrl: toStr(row.attachmentUrl),
+          rejectionReason: toStr(row.rejectionReason),
+          approvedById: mappedApprovedById,
+          approvedAt: toDate(row.approvedAt),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate = preparedPermits.map((p) => p.payload);
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.permitRequest.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.permitRequests = toCreate.length;
+    } else if (preparedPermits.length > 0) {
+      const existingPermits = await prisma.permitRequest.findMany({
+        where: { madrasahId: targetMadrasahId },
+        select: { id: true, userId: true, startDate: true, endDate: true, type: true },
+      });
+      const existingPermitMap = new Map(
+        existingPermits.map((p) => [
+          `${p.userId}|${toDateKey(p.startDate)}|${toDateKey(p.endDate)}|${p.type}`,
+          p.id,
+        ])
+      );
+
+      const toCreate: Prisma.PermitRequestCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.PermitRequestUncheckedUpdateInput }> = [];
+
+      for (const p of preparedPermits) {
+        const existingId = existingPermitMap.get(p.key);
+        if (existingId) {
+          toUpdate.push({ id: existingId, data: p.payload });
+        } else {
+          toCreate.push(p.payload);
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.permitRequest.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.permitRequest.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.permitRequests = toCreate.length + toUpdate.length;
+    }
+
+    // 9. FingerprintSyncLogs (Scoped Restore)
+    const preparedFpLogs: Array<{
+      key: string;
+      payload: Prisma.FingerprintSyncLogCreateManyInput;
+    }> = [];
+    for (const row of envelope.data.fingerprintSyncLogs) {
+      if (String(row.madrasahId) !== sourceMadrasahId) continue;
+      const syncedAt = toRequiredDate(row.syncedAt);
+
+      preparedFpLogs.push({
+        key: String(syncedAt.getTime()),
+        payload: {
+          madrasahId: targetMadrasahId,
+          syncedAt,
+          totalRecords: toNum(row.totalRecords) ?? 0,
+          insertedCount: toNum(row.insertedCount) ?? 0,
+          updatedCount: toNum(row.updatedCount) ?? 0,
+          ignoredCount: toNum(row.ignoredCount) ?? 0,
+          status: String(row.status || "SUCCESS"),
+          message: toStr(row.message),
+          source: String(row.source || "AGENT"),
+        },
+      });
+    }
+
+    if (mode === "REPLACE") {
+      const toCreate = preparedFpLogs.map((l) => l.payload);
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.fingerprintSyncLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      restored.fingerprintSyncLogs = toCreate.length;
+    } else if (preparedFpLogs.length > 0) {
+      const existingFpLogs = await prisma.fingerprintSyncLog.findMany({
+        where: { madrasahId: targetMadrasahId },
+        select: { id: true, syncedAt: true },
+      });
+      const existingFpMap = new Map(
+        existingFpLogs.map((l) => [String(l.syncedAt.getTime()), l.id])
+      );
+
+      const toCreate: Prisma.FingerprintSyncLogCreateManyInput[] = [];
+      const toUpdate: Array<{ id: string; data: Prisma.FingerprintSyncLogUncheckedUpdateInput }> = [];
+
+      for (const l of preparedFpLogs) {
+        const existingId = existingFpMap.get(l.key);
+        if (existingId) {
+          toUpdate.push({ id: existingId, data: l.payload });
+        } else {
+          toCreate.push(l.payload);
+        }
+      }
+
+      for (const chunk of chunkArray(toCreate, BULK_CREATE_CHUNK_SIZE)) {
+        await prisma.fingerprintSyncLog.createMany({ data: chunk, skipDuplicates: true });
+      }
+      for (const batch of chunkArray(toUpdate, BATCH_UPDATE_CHUNK_SIZE)) {
+        await prisma.$transaction(
+          batch.map((item) =>
+            prisma.fingerprintSyncLog.update({ where: { id: item.id }, data: item.data })
+          )
+        );
+      }
+      restored.fingerprintSyncLogs = toCreate.length + toUpdate.length;
+    }
+  }
 
   return {
     scope: isFullRestore ? "FULL" : "MADRASAH",

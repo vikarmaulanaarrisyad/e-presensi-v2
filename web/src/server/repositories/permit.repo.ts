@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { toUtcMidnight } from "@/lib/date-utils";
-import { PermitStatus, PermitType, AttendanceStatus } from "@prisma/client";
+import { Prisma, PermitStatus, PermitType, AttendanceStatus } from "@prisma/client";
 
 /**
  * Buat permohonan izin baru
@@ -54,49 +54,56 @@ export async function createPermitRequest(data: {
 
   const status: PermitStatus = data.autoApprove ? "APPROVED" : "PENDING";
 
-  return await prisma.$transaction(async (tx) => {
-    const permit = await tx.permitRequest.create({
-      data: {
-        madrasahId: data.madrasahId,
-        userId: data.userId,
-        type: data.type,
-        status,
-        startDate: start,
-        endDate: end,
-        totalDays,
-        notes: data.notes,
-        attachmentUrl: data.attachmentUrl || null,
-        approvedById: data.autoApprove ? data.approvedById : null,
-        approvedAt: data.autoApprove ? new Date() : null,
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            nip: true,
-            avatarUrl: true,
-            position: { select: { name: true } },
+  return await prisma.$transaction(
+    async (tx) => {
+      const permit = await tx.permitRequest.create({
+        data: {
+          madrasahId: data.madrasahId,
+          userId: data.userId,
+          type: data.type,
+          status,
+          startDate: start,
+          endDate: end,
+          totalDays,
+          notes: data.notes,
+          attachmentUrl: data.attachmentUrl || null,
+          approvedById: data.autoApprove ? data.approvedById : null,
+          approvedAt: data.autoApprove ? new Date() : null,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              nip: true,
+              avatarUrl: true,
+              position: { select: { name: true } },
+            },
           },
         },
-      },
-    });
-
-    // Jika auto-approve (misal diajukan langsung oleh Admin), langsung buat record attendance log
-    if (data.autoApprove) {
-      await applyPermitToAttendanceLogs(tx, {
-        madrasahId: data.madrasahId,
-        userId: data.userId,
-        type: data.type,
-        startDate: start,
-        endDate: end,
-        notes: data.notes,
-        attachmentUrl: data.attachmentUrl || null,
       });
-    }
 
-    return permit;
-  });
+      // Jika auto-approve (misal diajukan langsung oleh Admin), langsung buat record attendance log
+      if (data.autoApprove) {
+        await applyPermitToAttendanceLogs(
+          tx,
+          {
+            madrasahId: data.madrasahId,
+            userId: data.userId,
+            type: data.type,
+            startDate: start,
+            endDate: end,
+            notes: data.notes,
+            attachmentUrl: data.attachmentUrl || null,
+          },
+          effectiveDates
+        );
+      }
+
+      return permit;
+    },
+    { maxWait: 10000, timeout: 30000 }
+  );
 }
 
 /**
@@ -105,14 +112,15 @@ export async function createPermitRequest(data: {
 async function resolveEffectivePermitDates(
   madrasahId: string,
   startDate: Date,
-  endDate: Date
+  endDate: Date,
+  db: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<Date[]> {
   const [settings, holidays] = await Promise.all([
-    prisma.madrasahSetting.findUnique({
+    db.madrasahSetting.findUnique({
       where: { madrasahId },
       select: { workDays: true, dailySchedules: true },
     }),
-    prisma.holiday.findMany({
+    db.holiday.findMany({
       where: {
         madrasahId,
         OR: [
@@ -170,7 +178,7 @@ async function resolveEffectivePermitDates(
  * Mengaplikasikan status izin ke AttendanceLog hanya untuk hari kerja efektif dalam rentang
  */
 async function applyPermitToAttendanceLogs(
-  tx: any,
+  tx: Prisma.TransactionClient,
   data: {
     madrasahId: string;
     userId: string;
@@ -179,7 +187,8 @@ async function applyPermitToAttendanceLogs(
     endDate: Date;
     notes: string;
     attachmentUrl?: string | null;
-  }
+  },
+  precomputedDates?: Date[]
 ) {
   let targetStatus: AttendanceStatus = "PERMIT";
   if (data.type === "DUTY") {
@@ -188,11 +197,14 @@ async function applyPermitToAttendanceLogs(
     targetStatus = "SICK";
   }
 
-  let datesToProcess = await resolveEffectivePermitDates(
-    data.madrasahId,
-    data.startDate,
-    data.endDate
-  );
+  let datesToProcess =
+    precomputedDates ??
+    (await resolveEffectivePermitDates(
+      data.madrasahId,
+      data.startDate,
+      data.endDate,
+      tx
+    ));
 
   // Fallback jika rentang hanya 1 hari dan jatuh di hari libur namun tetap disetujui
   if (datesToProcess.length === 0) {
@@ -211,23 +223,43 @@ async function applyPermitToAttendanceLogs(
     ];
   }
 
-  for (const d of datesToProcess) {
-    await tx.attendanceLog.upsert({
-      where: {
-        userId_date: {
-          userId: data.userId,
-          date: d,
-        },
-      },
-      create: {
+  // Bulk fetch + createMany + updateMany (maks. 3 query, bukan loop 30x upsert)
+  const existingLogs = await tx.attendanceLog.findMany({
+    where: {
+      userId: data.userId,
+      date: { in: datesToProcess },
+    },
+    select: { id: true, date: true },
+  });
+
+  const existingDateKeys = new Set(
+    existingLogs.map((log) => log.date.toISOString().slice(0, 10))
+  );
+
+  const missingDates = datesToProcess.filter(
+    (d) => !existingDateKeys.has(d.toISOString().slice(0, 10))
+  );
+
+  if (missingDates.length > 0) {
+    await tx.attendanceLog.createMany({
+      data: missingDates.map((d) => ({
         madrasahId: data.madrasahId,
         userId: data.userId,
         date: d,
         status: targetStatus,
         notes: data.notes,
         checkInPhotoUrl: data.attachmentUrl || null,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  if (existingLogs.length > 0) {
+    await tx.attendanceLog.updateMany({
+      where: {
+        id: { in: existingLogs.map((log) => log.id) },
       },
-      update: {
+      data: {
         status: targetStatus,
         notes: data.notes,
         checkInTime: null,
@@ -238,7 +270,7 @@ async function applyPermitToAttendanceLogs(
         checkOutLat: null,
         checkOutLng: null,
         checkOutDistance: null,
-        checkInPhotoUrl: data.attachmentUrl || undefined,
+        ...(data.attachmentUrl ? { checkInPhotoUrl: data.attachmentUrl } : {}),
       },
     });
   }
@@ -302,61 +334,64 @@ export async function approvePermit(
   permitId: string,
   adminUserId: string
 ) {
-  return await prisma.$transaction(async (tx) => {
-    const permit = await tx.permitRequest.findFirst({
-      where: {
-        id: permitId,
-        ...(madrasahId ? { madrasahId } : {}),
-      },
-    });
+  return await prisma.$transaction(
+    async (tx) => {
+      const permit = await tx.permitRequest.findFirst({
+        where: {
+          id: permitId,
+          ...(madrasahId ? { madrasahId } : {}),
+        },
+      });
 
-    if (!permit) {
-      throw new Error("Permohonan izin tidak ditemukan.");
-    }
+      if (!permit) {
+        throw new Error("Permohonan izin tidak ditemukan.");
+      }
 
-    if (permit.status !== "PENDING") {
-      throw new Error(`Permohonan sudah berstatus ${permit.status}.`);
-    }
+      if (permit.status !== "PENDING") {
+        throw new Error(`Permohonan sudah berstatus ${permit.status}.`);
+      }
 
-    // Atomic conditional update to prevent TOCTOU race with concurrent cancel/reject
-    const claimed = await tx.permitRequest.updateMany({
-      where: {
-        id: permitId,
-        status: "PENDING",
-        ...(madrasahId ? { madrasahId } : {}),
-      },
-      data: {
-        status: "APPROVED",
-        approvedById: adminUserId,
-        approvedAt: new Date(),
-        rejectionReason: null,
-      },
-    });
+      // Atomic conditional update to prevent TOCTOU race with concurrent cancel/reject
+      const claimed = await tx.permitRequest.updateMany({
+        where: {
+          id: permitId,
+          status: "PENDING",
+          ...(madrasahId ? { madrasahId } : {}),
+        },
+        data: {
+          status: "APPROVED",
+          approvedById: adminUserId,
+          approvedAt: new Date(),
+          rejectionReason: null,
+        },
+      });
 
-    if (claimed.count !== 1) {
-      throw new Error("Permohonan izin sudah diproses atau dibatalkan sebelumnya.");
-    }
+      if (claimed.count !== 1) {
+        throw new Error("Permohonan izin sudah diproses atau dibatalkan sebelumnya.");
+      }
 
-    const updated = await tx.permitRequest.findUniqueOrThrow({
-      where: { id: permitId },
-      include: {
-        user: { select: { id: true, name: true } },
-      },
-    });
+      const updated = await tx.permitRequest.findUniqueOrThrow({
+        where: { id: permitId },
+        include: {
+          user: { select: { id: true, name: true } },
+        },
+      });
 
-    // Terapkan ke tabel presensi (AttendanceLog) sesuai madrasah pemilik izin
-    await applyPermitToAttendanceLogs(tx, {
-      madrasahId: permit.madrasahId,
-      userId: permit.userId,
-      type: permit.type,
-      startDate: permit.startDate,
-      endDate: permit.endDate,
-      notes: permit.notes,
-      attachmentUrl: permit.attachmentUrl,
-    });
+      // Terapkan ke tabel presensi (AttendanceLog) sesuai madrasah pemilik izin
+      await applyPermitToAttendanceLogs(tx, {
+        madrasahId: permit.madrasahId,
+        userId: permit.userId,
+        type: permit.type,
+        startDate: permit.startDate,
+        endDate: permit.endDate,
+        notes: permit.notes,
+        attachmentUrl: permit.attachmentUrl,
+      });
 
-    return updated;
-  });
+      return updated;
+    },
+    { maxWait: 10000, timeout: 30000 }
+  );
 }
 
 /**
@@ -368,49 +403,52 @@ export async function rejectPermit(
   adminUserId: string,
   rejectionReason: string
 ) {
-  return await prisma.$transaction(async (tx) => {
-    const permit = await tx.permitRequest.findFirst({
-      where: {
-        id: permitId,
-        ...(madrasahId ? { madrasahId } : {}),
-      },
-    });
+  return await prisma.$transaction(
+    async (tx) => {
+      const permit = await tx.permitRequest.findFirst({
+        where: {
+          id: permitId,
+          ...(madrasahId ? { madrasahId } : {}),
+        },
+      });
 
-    if (!permit) {
-      throw new Error("Permohonan izin tidak ditemukan.");
-    }
+      if (!permit) {
+        throw new Error("Permohonan izin tidak ditemukan.");
+      }
 
-    if (permit.status !== "PENDING") {
-      throw new Error(`Permohonan sudah berstatus ${permit.status}.`);
-    }
+      if (permit.status !== "PENDING") {
+        throw new Error(`Permohonan sudah berstatus ${permit.status}.`);
+      }
 
-    const claimed = await tx.permitRequest.updateMany({
-      where: {
-        id: permitId,
-        status: "PENDING",
-        ...(madrasahId ? { madrasahId } : {}),
-      },
-      data: {
-        status: "REJECTED",
-        approvedById: adminUserId,
-        approvedAt: new Date(),
-        rejectionReason: rejectionReason || "Ditolak oleh pimpinan madrasah.",
-      },
-    });
+      const claimed = await tx.permitRequest.updateMany({
+        where: {
+          id: permitId,
+          status: "PENDING",
+          ...(madrasahId ? { madrasahId } : {}),
+        },
+        data: {
+          status: "REJECTED",
+          approvedById: adminUserId,
+          approvedAt: new Date(),
+          rejectionReason: rejectionReason || "Ditolak oleh pimpinan madrasah.",
+        },
+      });
 
-    if (claimed.count !== 1) {
-      throw new Error("Permohonan izin sudah diproses atau dibatalkan sebelumnya.");
-    }
+      if (claimed.count !== 1) {
+        throw new Error("Permohonan izin sudah diproses atau dibatalkan sebelumnya.");
+      }
 
-    const updated = await tx.permitRequest.findUniqueOrThrow({
-      where: { id: permitId },
-      include: {
-        user: { select: { id: true, name: true } },
-      },
-    });
+      const updated = await tx.permitRequest.findUniqueOrThrow({
+        where: { id: permitId },
+        include: {
+          user: { select: { id: true, name: true } },
+        },
+      });
 
-    return updated;
-  });
+      return updated;
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
 }
 
 /**

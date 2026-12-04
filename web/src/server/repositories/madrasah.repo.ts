@@ -197,5 +197,5 @@ export async function registerSchoolWithAdmin(input: RegisterSchoolRepoInput) {
     });
 
     return { madrasah, adminUser };
-  });
+  }, { maxWait: 10000, timeout: 20000 });
 }
