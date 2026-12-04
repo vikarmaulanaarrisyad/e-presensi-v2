@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { ShieldCheck, Heart, ExternalLink, School } from "lucide-react";
+import { School } from "lucide-react";
 
 export function Footer() {
   const currentYear = new Date().getFullYear();
@@ -16,15 +16,14 @@ export function Footer() {
             <School className="size-3.5" />
           </div>
           <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-            <span className="font-bold text-foreground">
-              E-Presensi Madrasah
-            </span>
+            <span className="font-bold text-foreground">E-Presensi GTK</span>
             <span className="hidden sm:inline text-muted-foreground/60">&bull;</span>
-            <span className="hidden text-[11px] text-muted-foreground">
-              Kementerian Agama Republik Indonesia &copy; {currentYear}. Hak Cipta Dilindungi.
-            </span>
             <span className="text-[11px] text-muted-foreground">
-              Created by Developer <span className="font-semibold text-foreground">Vikar Maulana Arrisyad, A.Md.T</span> &copy; {currentYear}
+              Created by Developer{" "}
+              <span className="font-semibold text-foreground">
+                Vikar Maulana Arrisyad, A.Md.T
+              </span>{" "}
+              &copy; {currentYear}
             </span>
           </div>
         </div>
@@ -34,34 +33,22 @@ export function Footer() {
           <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
           <span className="font-semibold text-foreground">Sistem Operasional</span>
           <span className="text-muted-foreground/60">&bull;</span>
-          <span className="text-muted-foreground">Geofence GPS v2.4.0 Enterprise</span>
+          <span className="text-muted-foreground">Geofence GPS v2.0</span>
         </div>
 
         {/* Right: Quick Links */}
         <div className="flex items-center gap-4 text-[11px]">
-          <Link
-            href="/admin/settings"
-            className="hover:text-foreground transition-colors"
-          >
+          <Link href="/admin/settings" className="hover:text-foreground transition-colors">
             Kebijakan Presensi
           </Link>
           <span className="text-muted-foreground/40">&bull;</span>
-          <Link
-            href="/admin/teachers"
-            className="hover:text-foreground transition-colors"
-          >
+          <Link href="/admin/teachers" className="hover:text-foreground transition-colors">
             Data Guru
           </Link>
           <span className="text-muted-foreground/40">&bull;</span>
-          <a
-            href="https://kemenag.go.id"
-            target="_blank"
-            rel="noreferrer"
-            className="hover:text-foreground inline-flex items-center gap-1 transition-colors"
-          >
-            <span>Portal Kemenag</span>
-            <ExternalLink className="size-3 text-muted-foreground/70" />
-          </a>
+          <Link href="/admin/reports" className="hover:text-foreground transition-colors">
+            Laporan Presensi
+          </Link>
         </div>
       </div>
     </footer>

@@ -59,6 +59,7 @@ interface AttendanceReportViewProps {
       address: string | null;
     };
     teachers: TeacherOption[];
+    initialTeacherId?: string;
   };
 }
 
@@ -108,9 +109,15 @@ export function AttendanceReportView({ initialData }: AttendanceReportViewProps)
 
   // State for filters - default to real database teacher if available
   const now = new Date();
-  const [selectedTeacherId, setSelectedTeacherId] = useState<string>(
-    initialData.teachers.length > 0 ? initialData.teachers[0].id : ""
-  );
+  const [selectedTeacherId, setSelectedTeacherId] = useState<string>(() => {
+    if (
+      initialData.initialTeacherId &&
+      initialData.teachers.some((t) => t.id === initialData.initialTeacherId)
+    ) {
+      return initialData.initialTeacherId;
+    }
+    return initialData.teachers.length > 0 ? initialData.teachers[0].id : "";
+  });
   const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
   const [filterType, setFilterType] = useState<string>("all");
@@ -151,6 +158,11 @@ export function AttendanceReportView({ initialData }: AttendanceReportViewProps)
 
   // Load report data
   const loadReport = async () => {
+    if (!selectedTeacherId) {
+      setReportData(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     const res = await fetchAttendanceReportData({
       madrasahId: initialData.madrasah.id,
@@ -468,8 +480,9 @@ export function AttendanceReportView({ initialData }: AttendanceReportViewProps)
               onClick={() => {
                 const y = selectedYear;
                 const m = selectedMonth.toString().padStart(2, "0");
+                const lastDay = new Date(y, selectedMonth, 0).getDate().toString().padStart(2, "0");
                 setSemesterStartDate(`${y}-${m}-20`);
-                setSemesterEndDate(`${y}-${m}-31`);
+                setSemesterEndDate(`${y}-${m}-${lastDay}`);
                 setIsSemesterModalOpen(true);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/30 transition-all cursor-pointer shadow-2xs"
@@ -694,7 +707,7 @@ export function AttendanceReportView({ initialData }: AttendanceReportViewProps)
       {/* 4a. PDF Range Modal */}
       {isPdfRangeModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs animate-in fade-in duration-150"
           onClick={() => setIsPdfRangeModalOpen(false)}
         >
           <div
@@ -865,7 +878,7 @@ export function AttendanceReportView({ initialData }: AttendanceReportViewProps)
       {/* 4. Semester Break Modal */}
       {isSemesterModalOpen && (
         <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs animate-in fade-in duration-150"
           onClick={() => setIsSemesterModalOpen(false)}
         >
           <div 

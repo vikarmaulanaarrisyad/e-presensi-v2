@@ -354,13 +354,13 @@ export function MadrasahTable({ initialData }: MadrasahTableProps) {
       {/* Footer Info */}
       <div className="p-4 border-t border-border/80 flex items-center justify-between text-xs text-muted-foreground bg-muted/10">
         <span>Menampilkan <strong>{filteredData.length}</strong> madrasah</span>
-        <span>Sistem Multi-Tenant Terisolasi Kemenag</span>
+        <span>Sistem Multi-Tenant Terisolasi GTK</span>
       </div>
 
       {/* Modal Dialog Tambah Madrasah */}
       {isModalOpen && (
         <div 
-          className="fixed inset-0 z-50 bg-transparent flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => setIsModalOpen(false)}
         >
           <div 

@@ -40,3 +40,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# cPanel deploy bundle
+/deploy-domainesia.zip
+/.deploy-staging/

@@ -207,6 +207,7 @@ export function HeaderNavbar({
       const now = new Date();
       setCurrentTime(
         now.toLocaleTimeString("id-ID", {
+          timeZone: "Asia/Jakarta",
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit",
@@ -215,6 +216,7 @@ export function HeaderNavbar({
       );
       setCurrentDate(
         now.toLocaleDateString("id-ID", {
+          timeZone: "Asia/Jakarta",
           weekday: "short",
           day: "numeric",
           month: "short",
@@ -231,9 +233,7 @@ export function HeaderNavbar({
   // Determine breadcrumb based on route
   const getBreadcrumb = () => {
     if (isSuperadmin) {
-      if (pathname.includes("/analytics")) return { title: "Statistik Nasional", section: "Superadmin Kemenag" };
-      if (pathname.includes("/users")) return { title: "Semua Akun Guru", section: "Superadmin Kemenag" };
-      return { title: "Pusat Kendali Madrasah", section: "Superadmin Kemenag" };
+      return { title: "Pusat Kendali Madrasah", section: "Superadmin" };
     }
 
     if (pathname.startsWith("/admin/teachers")) {
@@ -275,7 +275,7 @@ export function HeaderNavbar({
         <div className="flex flex-col min-w-0">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="font-medium hover:text-foreground transition-colors truncate">
-              {isSuperadmin ? "Kemenag Pusat" : madrasahName}
+              {isSuperadmin ? "Pusat Kendali GTK" : madrasahName}
             </span>
             <ChevronRight className="size-3 text-muted-foreground/60 shrink-0" />
             <span className="text-primary font-semibold truncate">
@@ -350,7 +350,7 @@ export function HeaderNavbar({
 
           {/* Dynamic Notification & Approval Dropdown */}
           {showNotificationMenu && (
-            <div className="absolute right-0 mt-2 w-96 sm:w-[420px] rounded-2xl bg-card border border-border shadow-2xl p-4 flex flex-col gap-3.5 z-50 animate-in fade-in-50 zoom-in-95 max-h-[85vh] overflow-hidden">
+            <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-[420px] rounded-2xl bg-card border border-border shadow-2xl p-4 flex flex-col gap-3.5 z-50 animate-in fade-in-50 zoom-in-95 max-h-[85vh] overflow-hidden">
               {/* Header */}
               <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
                 <div className="flex items-center gap-2">

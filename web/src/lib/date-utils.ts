@@ -4,45 +4,61 @@
  * HARUS menggunakan Date.UTC(y, m - 1, d, 0, 0, 0, 0).
  */
 
+function getWibTodayUtcMidnight(): Date {
+  const now = new Date();
+  const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  return new Date(Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate(), 0, 0, 0, 0));
+}
+
 export function toUtcMidnight(input?: string | Date | null): Date {
   if (!input) {
-    const now = new Date();
-    // Default: gunakan tanggal hari ini berbasis WIB (UTC+7)
-    const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
-    return new Date(Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate(), 0, 0, 0, 0));
+    return getWibTodayUtcMidnight();
   }
 
   if (typeof input === "string") {
     const cleanStr = input.trim();
-    // Format YYYY-MM-DD
-    if (/^\d{4}-\d{1,2}-\d{1,2}/.test(cleanStr)) {
-      const [y, m, d] = cleanStr.slice(0, 10).split("-").map(Number);
-      return new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+    // Format YYYY-M-D or YYYY-MM-DD (optionally followed by time)
+    const isoMatch = cleanStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoMatch) {
+      const y = Number(isoMatch[1]);
+      const m = Number(isoMatch[2]);
+      const d = Number(isoMatch[3]);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+      }
     }
-    // Format DD/MM/YYYY
-    if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(cleanStr)) {
-      const [d, m, y] = cleanStr.split("/").map(Number);
-      return new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+    // Format D/M/YYYY or DD/MM/YYYY
+    const dmyMatch = cleanStr.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (dmyMatch) {
+      const d = Number(dmyMatch[1]);
+      const m = Number(dmyMatch[2]);
+      const y = Number(dmyMatch[3]);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+      }
     }
     const parsed = new Date(cleanStr);
     if (!isNaN(parsed.getTime())) {
-      return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 0, 0, 0, 0));
+      return new Date(
+        Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 0, 0, 0, 0)
+      );
     }
   }
 
   if (input instanceof Date && !isNaN(input.getTime())) {
-    return new Date(Date.UTC(input.getUTCFullYear(), input.getUTCMonth(), input.getUTCDate(), 0, 0, 0, 0));
+    return new Date(
+      Date.UTC(input.getUTCFullYear(), input.getUTCMonth(), input.getUTCDate(), 0, 0, 0, 0)
+    );
   }
 
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
+  return getWibTodayUtcMidnight();
 }
 
 /**
  * Mengambil rentang tanggal UTC Midnight untuk satu bulan penuh
  */
 export function getMonthUtcRange(year: number, month: number): { startDate: Date; endDate: Date } {
-  const daysInMonth = new Date(year, month, 0).getDate();
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
   const endDate = new Date(Date.UTC(year, month - 1, daysInMonth, 23, 59, 59, 999));
   return { startDate, endDate };
@@ -92,11 +108,9 @@ export function getWibDateParts(date: Date = new Date()) {
 export function parseWibTimestamp(input: string | Date): Date {
   if (input instanceof Date) return input;
   const raw = String(input).trim();
-  // Jika sudah mengandung timezone (Z atau +07:00 / -05:00), parse langsung
   if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
     return new Date(raw);
   }
-  // Format standar "YYYY-MM-DD HH:mm:ss" atau "YYYY-MM-DDTHH:mm:ss" atau "YYYY-MM-DD HH:mm"
   const m = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
   if (m) {
     const [, y, mo, d, h, mi, s = "00"] = m;

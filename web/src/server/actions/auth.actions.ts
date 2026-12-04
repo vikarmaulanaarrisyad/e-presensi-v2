@@ -1,6 +1,6 @@
 "use server";
 
-import { signIn } from "@/lib/auth";
+import { auth, signIn } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail } from "@/lib/mailer";
 import { requireAuth } from "@/server/utils/auth-guard";
@@ -32,32 +32,8 @@ export async function loginWithCredentials(data: LoginFormData) {
       redirect: false,
     });
 
-    const identifier = parsed.data.email.trim();
-    const candidates = await prisma.user.findMany({
-      where: {
-        OR: [
-          { email: { equals: identifier, mode: "insensitive" } },
-          { nip: identifier },
-          { nuptk: identifier },
-          { pegId: identifier },
-          { nik: identifier },
-        ],
-        isActive: true,
-        ...(parsed.data.madrasahId ? { madrasahId: parsed.data.madrasahId } : {}),
-      },
-      select: { role: true, passwordHash: true, madrasah: { select: { isActive: true } } },
-    });
-
-    let matchedRole: string | undefined;
-    for (const candidate of candidates) {
-      if (candidate.role !== "SUPERADMIN" && candidate.madrasah && !candidate.madrasah.isActive) {
-        continue;
-      }
-      if (await bcrypt.compare(parsed.data.password, candidate.passwordHash)) {
-        matchedRole = candidate.role;
-        break;
-      }
-    }
+    const session = await auth();
+    const matchedRole = (session?.user as { role?: string } | undefined)?.role;
 
     return { success: true, result, role: matchedRole };
   } catch (error: unknown) {
@@ -158,11 +134,19 @@ function maskEmail(email: string): string {
 }
 
 async function resolveAppBaseUrl(): Promise<string> {
+  // Always prioritize configured NEXTAUTH_URL in production to prevent Host Header Injection
+  if (process.env.NEXTAUTH_URL && process.env.NODE_ENV === "production") {
+    return process.env.NEXTAUTH_URL.replace(/\/$/, "");
+  }
+  if (process.env.VERCEL_URL && process.env.NODE_ENV === "production") {
+    return `https://${process.env.VERCEL_URL.replace(/\/$/, "")}`;
+  }
+
   try {
     const h = await headers();
     const host = h.get("x-forwarded-host") || h.get("host");
     const proto = h.get("x-forwarded-proto") || (host?.includes("localhost") ? "http" : "https");
-    if (host) {
+    if (host && !host.includes("0.0.0.0")) {
       return `${proto}://${host}`;
     }
   } catch {
@@ -171,9 +155,6 @@ async function resolveAppBaseUrl(): Promise<string> {
 
   if (process.env.NEXTAUTH_URL) {
     return process.env.NEXTAUTH_URL.replace(/\/$/, "");
-  }
-  if (process.env.VERCEL_URL) {
-    return `https://${process.env.VERCEL_URL.replace(/\/$/, "")}`;
   }
   return "http://localhost:3000";
 }
@@ -441,22 +422,38 @@ export async function resetPasswordWithTokenAction(input: {
     const newHash = await bcrypt.hash(parsed.data.newPassword, 10);
     const now = new Date();
 
-    await prisma.$transaction([
-      prisma.user.update({
+    const updated = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: {
+          id: record.id,
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+
+      if (claimed.count !== 1) {
+        return false;
+      }
+
+      await tx.user.update({
         where: { id: record.user.id },
         data: { passwordHash: newHash },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { usedAt: now },
-      }),
-      prisma.passwordResetToken.deleteMany({
+      });
+
+      await tx.passwordResetToken.deleteMany({
         where: {
           userId: record.user.id,
           id: { not: record.id },
         },
-      }),
-    ]);
+      });
+
+      return true;
+    });
+
+    if (!updated) {
+      return { error: "Tautan reset ini sudah digunakan atau telah kedaluwarsa." };
+    }
 
     return {
       success: true,

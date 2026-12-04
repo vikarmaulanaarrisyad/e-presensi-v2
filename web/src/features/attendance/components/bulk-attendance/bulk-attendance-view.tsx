@@ -33,6 +33,7 @@ import {
 import { Button } from "@/components/atoms/button";
 import { Input } from "@/components/atoms/input";
 import { Badge } from "@/components/atoms/badge";
+import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
 import { BulkAttendanceModal, type SelectedTeacherInfo } from "./bulk-attendance-modal";
 import { BulkAttendanceDateRangeModal } from "./bulk-attendance-date-range-modal";
 import { SingleAttendanceModal } from "./single-attendance-modal";
@@ -272,7 +273,14 @@ export function BulkAttendanceView({ initialData }: BulkAttendanceViewProps) {
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800">
             <FileText className="size-3.5 text-blue-600" />
-            Izin Dinas
+            Izin
+          </span>
+        );
+      case "DUTY":
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800">
+            <CheckCircle2 className="size-3.5 text-indigo-600" />
+            Dinas Luar
           </span>
         );
       case "SICK":
@@ -810,7 +818,8 @@ export function BulkAttendanceView({ initialData }: BulkAttendanceViewProps) {
               )}
               <option value="PRESENT">Hadir Tepat Waktu ({summary.presentCount})</option>
               <option value="LATE">Terlambat ({summary.lateCount})</option>
-              <option value="PERMIT">Izin Dinas ({summary.permitCount})</option>
+              <option value="DUTY">Dinas Luar</option>
+              <option value="PERMIT">Izin ({summary.permitCount})</option>
               <option value="SICK">Sakit ({summary.sickCount})</option>
               <option value="ABSENT">Alpa ({summary.absentCount})</option>
             </select>
@@ -882,8 +891,9 @@ export function BulkAttendanceView({ initialData }: BulkAttendanceViewProps) {
                           <div className="size-9 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold text-xs shrink-0 group-hover/prof:scale-105 transition-transform">
                             {teacher.avatarUrl ? (
                               <img
-                                src={teacher.avatarUrl}
+                                src={getOptimizedPhotoUrl(teacher.avatarUrl)}
                                 alt={teacher.name}
+                                referrerPolicy="no-referrer"
                                 className="size-full rounded-xl object-cover"
                               />
                             ) : (

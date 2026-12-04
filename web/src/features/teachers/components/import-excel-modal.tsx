@@ -131,7 +131,7 @@ export function ImportExcelModal({
 
   return (
     <div 
-      className="fixed inset-0 z-50 bg-transparent flex items-center justify-center p-3 sm:p-4 select-none animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 select-none animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div 

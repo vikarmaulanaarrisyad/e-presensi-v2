@@ -1,7 +1,6 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { auth } from "@/lib/auth";
 import { isWithinGeofence } from "@/lib/geo";
 import { revalidatePath } from "next/cache";
 import { AttendanceStatus } from "@prisma/client";
@@ -29,6 +28,57 @@ export interface MobileAttendancePayload {
   dateStr?: string; // YYYY-MM-DD for backdated/retroactive attendance
   customCheckInTime?: string; // HH:mm
   customCheckOutTime?: string; // HH:mm
+}
+
+interface DailyScheduleEntry {
+  day?: number;
+  isActive?: boolean;
+  startTime?: string;
+  lateThreshold?: string;
+  endTime?: string;
+}
+
+function resolveScheduleForIsoDay(
+  settings: {
+    workStartTime?: string | null;
+    lateThreshold?: string | null;
+    workEndTime?: string | null;
+    workDays?: string | null;
+    dailySchedules?: string | null;
+  },
+  isoDay: number
+) {
+  const activeWorkDays = String(settings.workDays || "1,2,3,4,5,6")
+    .split(",")
+    .map((s: string) => Number(s.trim()))
+    .filter((n: number) => !isNaN(n));
+
+  let isWeekend =
+    !activeWorkDays.includes(isoDay) && !(isoDay === 7 && activeWorkDays.includes(0));
+  let workStartTime = settings.workStartTime || "07:00";
+  let lateThreshold = settings.lateThreshold || "07:15";
+  let workEndTime = settings.workEndTime || "14:00";
+
+  if (settings.dailySchedules) {
+    try {
+      const parsed = JSON.parse(settings.dailySchedules);
+      if (Array.isArray(parsed)) {
+        const dayCfg = (parsed as DailyScheduleEntry[]).find((d) => d.day === isoDay);
+        if (dayCfg) {
+          if (typeof dayCfg.isActive === "boolean") {
+            isWeekend = !dayCfg.isActive;
+          }
+          if (dayCfg.startTime) workStartTime = dayCfg.startTime;
+          if (dayCfg.lateThreshold) lateThreshold = dayCfg.lateThreshold;
+          if (dayCfg.endTime) workEndTime = dayCfg.endTime;
+        }
+      }
+    } catch {
+      // fallback to global settings
+    }
+  }
+
+  return { isWeekend, workStartTime, lateThreshold, workEndTime };
 }
 
 /**
@@ -247,42 +297,20 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
 
     // 3. Check day of week & resolve today's dailySchedules (1=Senin..7=Minggu)
     const isoDay = todayUtc.getUTCDay() === 0 ? 7 : todayUtc.getUTCDay();
-    const activeWorkDays = String(settings.workDays || "1,2,3,4,5,6")
-      .split(",")
-      .map((s: string) => Number(s.trim()))
-      .filter((n: number) => !isNaN(n));
-    let isWeekend = !activeWorkDays.includes(isoDay) && !(isoDay === 7 && activeWorkDays.includes(0));
-    let effectiveWorkStartTime = settings.workStartTime || "07:00";
-    let effectiveLateThreshold = settings.lateThreshold || "07:15";
-    let effectiveWorkEndTime = settings.workEndTime || "14:00";
-
-    const dailySchedulesRaw = (settings as { dailySchedules?: string | null }).dailySchedules;
-    if (dailySchedulesRaw) {
-      try {
-        const parsed = JSON.parse(dailySchedulesRaw);
-        if (Array.isArray(parsed)) {
-          const dayCfg = parsed.find(
-            (d: {
-              day?: number;
-              isActive?: boolean;
-              startTime?: string;
-              lateThreshold?: string;
-              endTime?: string;
-            }) => d.day === isoDay
-          );
-          if (dayCfg) {
-            if (typeof dayCfg.isActive === "boolean") {
-              isWeekend = !dayCfg.isActive;
-            }
-            if (dayCfg.startTime) effectiveWorkStartTime = dayCfg.startTime;
-            if (dayCfg.lateThreshold) effectiveLateThreshold = dayCfg.lateThreshold;
-            if (dayCfg.endTime) effectiveWorkEndTime = dayCfg.endTime;
-          }
-        }
-      } catch {
-        // ignore parse error
-      }
-    }
+    const resolvedTodaySchedule = resolveScheduleForIsoDay(
+      settings as {
+        workStartTime?: string | null;
+        lateThreshold?: string | null;
+        workEndTime?: string | null;
+        workDays?: string | null;
+        dailySchedules?: string | null;
+      },
+      isoDay
+    );
+    const isWeekend = resolvedTodaySchedule.isWeekend;
+    const effectiveWorkStartTime = resolvedTodaySchedule.workStartTime;
+    const effectiveLateThreshold = resolvedTodaySchedule.lateThreshold;
+    const effectiveWorkEndTime = resolvedTodaySchedule.workEndTime;
 
     const monthlyLogs = await prisma.attendanceLog.findMany({
       where: {
@@ -295,6 +323,7 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
       },
       select: {
         id: true,
+        date: true,
         status: true,
         checkInTime: true,
         checkOutTime: true,
@@ -308,22 +337,33 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
     const absentMonth = monthlyLogs.filter((l) => l.status === "ABSENT").length;
     const totalMonth = monthlyLogs.length;
 
+    const nowMs = Date.now();
     let totalWorkMinutes = 0;
     monthlyLogs.forEach((l) => {
       if (l.checkInTime && l.checkOutTime) {
         const diffMs = new Date(l.checkOutTime).getTime() - new Date(l.checkInTime).getTime();
         if (diffMs > 0) {
-          totalWorkMinutes += Math.round(diffMs / (1000 * 60));
+          totalWorkMinutes += Math.min(16 * 60, Math.round(diffMs / (1000 * 60)));
         }
-      } else if (l.checkInTime && (l.status === "PRESENT" || l.status === "LATE")) {
-        totalWorkMinutes += 360; // 6 hours
+      } else if (
+        l.checkInTime &&
+        l.date.getTime() === todayUtc.getTime() &&
+        (l.status === "PRESENT" || l.status === "LATE")
+      ) {
+        // Count live elapsed minutes for today's active shift only (never fabricate +6h for past incomplete logs)
+        const elapsedMs = nowMs - new Date(l.checkInTime).getTime();
+        if (elapsedMs > 0) {
+          totalWorkMinutes += Math.min(12 * 60, Math.round(elapsedMs / (1000 * 60)));
+        }
       }
     });
 
     const totalWorkHours = (totalWorkMinutes / 60).toFixed(1);
-    const disciplineRate = totalMonth > 0
-      ? Math.min(100, Math.round(((presentMonth + lateMonth) / totalMonth) * 100))
-      : 100;
+    // Weighted discipline rate: on-time/duty = 100%, late = 50%, permit/sick/absent = 0%; 0% when no logs yet
+    const disciplineRate =
+      totalMonth > 0
+        ? Math.min(100, Math.round(((presentMonth + lateMonth * 0.5) / totalMonth) * 100))
+        : 0;
 
     return {
       success: true,
@@ -577,13 +617,17 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         }
       }
 
+      const targetIsoDay = targetDateUtc.getUTCDay() === 0 ? 7 : targetDateUtc.getUTCDay();
+      const targetDaySchedule = resolveScheduleForIsoDay(settings, targetIsoDay);
+      const [threshH, threshM] = targetDaySchedule.lateThreshold.split(":").map(Number);
+
       const effectiveLat = payload.lat || settings.latitude;
       const effectiveLng = payload.lng || settings.longitude;
       const effectiveDistance = payload.distance || 0;
 
       if (payload.type === "FULL") {
-        const inTimeStr = payload.customCheckInTime || settings.workStartTime || "07:00";
-        const outTimeStr = payload.customCheckOutTime || settings.workEndTime || "14:00";
+        const inTimeStr = payload.customCheckInTime || targetDaySchedule.workStartTime;
+        const outTimeStr = payload.customCheckOutTime || targetDaySchedule.workEndTime;
         const [inH, inM] = inTimeStr.split(":").map(Number);
         const [outH, outM] = outTimeStr.split(":").map(Number);
 
@@ -601,7 +645,6 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
           `${payload.dateStr}T${String(outH).padStart(2, "0")}:${String(outM).padStart(2, "0")}:00+07:00`
         );
 
-        const [threshH, threshM] = (settings.lateThreshold || "07:15").split(":").map(Number);
         const isLate = inH > threshH || (inH === threshH && inM > threshM);
         const status: AttendanceStatus = isLate ? AttendanceStatus.LATE : AttendanceStatus.PRESENT;
 
@@ -646,13 +689,16 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
       }
 
       if (payload.type === "CHECK_IN") {
-        const inTimeStr = payload.customCheckInTime || settings.workStartTime || "07:00";
+        const inTimeStr = payload.customCheckInTime || targetDaySchedule.workStartTime;
         const [inH, inM] = inTimeStr.split(":").map(Number);
+        if (isNaN(inH) || isNaN(inM)) {
+          return { error: "Format jam masuk tidak valid." };
+        }
+
         const checkInTimestamp = new Date(
           `${payload.dateStr}T${String(inH).padStart(2, "0")}:${String(inM).padStart(2, "0")}:00+07:00`
         );
 
-        const [threshH, threshM] = (settings.lateThreshold || "07:15").split(":").map(Number);
         const isLate = inH > threshH || (inH === threshH && inM > threshM);
         const status: AttendanceStatus = isLate ? AttendanceStatus.LATE : AttendanceStatus.PRESENT;
 
@@ -688,32 +734,37 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
           },
         };
       } else if (payload.type === "CHECK_OUT") {
-        const outTimeStr = payload.customCheckOutTime || settings.workEndTime || "14:00";
+        const outTimeStr = payload.customCheckOutTime || targetDaySchedule.workEndTime;
         const [outH, outM] = outTimeStr.split(":").map(Number);
+        if (isNaN(outH) || isNaN(outM)) {
+          return { error: "Format jam pulang tidak valid." };
+        }
+
         const checkOutTimestamp = new Date(
           `${payload.dateStr}T${String(outH).padStart(2, "0")}:${String(outM).padStart(2, "0")}:00+07:00`
         );
 
-        if (log) {
-          log = await prisma.attendanceLog.update({
-            where: { id: log.id },
-            data: {
-              checkOutTime: checkOutTimestamp,
-              checkOutLat: effectiveLat,
-              checkOutLng: effectiveLng,
-              checkOutDistance: effectiveDistance,
-              checkOutPhotoUrl: processedPhotoUrl || log.checkOutPhotoUrl,
-              notes: payload.notes || log.notes || `Presensi pulang susulan tanggal terlewat (${outTimeStr} WIB)`,
-            },
-          });
-        } else {
-          const inTimeStr = payload.customCheckInTime || settings.workStartTime || "07:00";
+        if (!log || !log.checkInTime) {
+          if (sessionUser.role === "TEACHER") {
+            return {
+              error:
+                "Belum ada catatan presensi masuk pada tanggal ini. Pilih mode 'Masuk & Pulang' untuk mengisi keduanya sekaligus.",
+            };
+          }
+
+          // Admin/Superadmin retroactive fallback: validate against target day's schedule
+          const inTimeStr = payload.customCheckInTime || targetDaySchedule.workStartTime;
           const [inH, inM] = inTimeStr.split(":").map(Number);
+          if (isNaN(inH) || isNaN(inM) || outH * 60 + outM <= inH * 60 + inM) {
+            return { error: "Jam pulang harus lebih akhir daripada jam masuk." };
+          }
           const checkInTimestamp = new Date(
             `${payload.dateStr}T${String(inH).padStart(2, "0")}:${String(inM).padStart(2, "0")}:00+07:00`
           );
+          const isLate = inH > threshH || (inH === threshH && inM > threshM);
 
           log = await upsertAttendanceRecord({
+            logId: log?.id,
             madrasahId: teacher.madrasah.id,
             userId: teacher.id,
             date: targetDateUtc,
@@ -728,8 +779,35 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
               checkOutLng: effectiveLng,
               checkOutDistance: effectiveDistance,
               checkOutPhotoUrl: processedPhotoUrl || null,
-              status: AttendanceStatus.PRESENT,
-              notes: payload.notes || `Presensi susulan tanggal terlewat (${inTimeStr} - ${outTimeStr} WIB)`,
+              status: isLate ? AttendanceStatus.LATE : AttendanceStatus.PRESENT,
+              notes:
+                payload.notes || `Presensi susulan tanggal terlewat (${inTimeStr} - ${outTimeStr} WIB)`,
+            },
+          });
+        } else {
+          // Ensure backdated check-out is strictly after existing check-in
+          if (checkOutTimestamp.getTime() <= new Date(log.checkInTime).getTime()) {
+            return {
+              error:
+                "Jam pulang susulan harus lebih akhir daripada jam masuk yang sudah tercatat.",
+            };
+          }
+
+          const mergedNotes = payload.notes?.trim()
+            ? log.notes
+              ? `${log.notes} | Pulang: ${payload.notes.trim()}`
+              : payload.notes.trim()
+            : log.notes || `Presensi pulang susulan tanggal terlewat (${outTimeStr} WIB)`;
+
+          log = await prisma.attendanceLog.update({
+            where: { id: log.id },
+            data: {
+              checkOutTime: checkOutTimestamp,
+              checkOutLat: effectiveLat,
+              checkOutLng: effectiveLng,
+              checkOutDistance: effectiveDistance,
+              checkOutPhotoUrl: processedPhotoUrl || log.checkOutPhotoUrl,
+              notes: mergedNotes,
             },
           });
         }
@@ -751,30 +829,28 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
     }
 
     // 5. Handle Live Today's Attendance
+    if (payload.type !== "CHECK_IN" && payload.type !== "CHECK_OUT") {
+      return {
+        error: "Jenis presensi tidak valid untuk presensi langsung hari ini.",
+      };
+    }
+
+    // Protect existing approved PERMIT / SICK / DUTY status on today's date
+    if (log && (log.status === "PERMIT" || log.status === "SICK" || log.status === "DUTY")) {
+      const statusText =
+        log.status === "DUTY" ? "Dinas Luar" : log.status === "SICK" ? "Sakit" : "Izin";
+      return {
+        error: `Hari ini Anda sudah tercatat berstatus ${statusText} sehingga tidak perlu melakukan presensi masuk/pulang.`,
+      };
+    }
+
     if (payload.type === "CHECK_IN") {
       if (log && log.checkInTime) {
         return { error: "Anda sudah melakukan presensi masuk hari ini." };
       }
 
-      // Resolve today's lateThreshold (respecting per-day dailySchedules) in strict WIB timezone
-      let resolvedLateThreshold = settings.lateThreshold || "07:15";
-      if (settings.dailySchedules) {
-        try {
-          const parsed = JSON.parse(settings.dailySchedules);
-          if (Array.isArray(parsed)) {
-            const todaySchedule = parsed.find(
-              (d: { day?: number; lateThreshold?: string }) => d.day === wibNow.isoDay
-            );
-            if (todaySchedule?.lateThreshold) {
-              resolvedLateThreshold = todaySchedule.lateThreshold;
-            }
-          }
-        } catch {
-          // fallback to default lateThreshold
-        }
-      }
-
-      const [threshH, threshM] = resolvedLateThreshold.split(":").map(Number);
+      const todaySchedule = resolveScheduleForIsoDay(settings, wibNow.isoDay);
+      const [threshH, threshM] = todaySchedule.lateThreshold.split(":").map(Number);
       const isLate =
         wibNow.hours > threshH || (wibNow.hours === threshH && wibNow.minutes > threshM);
 
@@ -792,7 +868,7 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
           checkInDistance: geofence.distance,
           checkInPhotoUrl: processedPhotoUrl || null,
           status,
-          notes: payload.notes || (isLate ? "Terlambat hadir" : "Hadir tepat waktu"),
+          notes: payload.notes?.trim() || (isLate ? "Terlambat hadir" : "Hadir tepat waktu"),
         },
       });
     } else {
@@ -804,6 +880,13 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         return { error: "Anda sudah melakukan presensi pulang hari ini." };
       }
 
+      const cleanOutNote = payload.notes?.trim();
+      const updatedNotes = cleanOutNote
+        ? log.notes
+          ? `${log.notes} | Pulang: ${cleanOutNote}`
+          : cleanOutNote
+        : log.notes;
+
       log = await prisma.attendanceLog.update({
         where: { id: log.id },
         data: {
@@ -812,6 +895,7 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
           checkOutLng: effectiveCheckLng,
           checkOutDistance: geofence.distance,
           checkOutPhotoUrl: processedPhotoUrl || null,
+          ...(updatedNotes !== log.notes ? { notes: updatedNotes } : {}),
         },
       });
     }
@@ -873,6 +957,11 @@ export async function getTeacherAttendanceForDateAction(
 
     const targetDateUtc = toUtcMidnight(dateStr);
 
+    const targetTeacher = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { madrasahId: true },
+    });
+
     const log = await prisma.attendanceLog.findFirst({
       where: {
         userId,
@@ -880,15 +969,17 @@ export async function getTeacherAttendanceForDateAction(
       },
     });
 
-    const holiday = await prisma.holiday.findFirst({
-      where: {
-        madrasahId: user.madrasahId || undefined,
-        OR: [
-          { endDate: null, date: targetDateUtc },
-          { date: { lte: targetDateUtc }, endDate: { gte: targetDateUtc } },
-        ],
-      },
-    });
+    const holiday = targetTeacher?.madrasahId
+      ? await prisma.holiday.findFirst({
+          where: {
+            madrasahId: targetTeacher.madrasahId,
+            OR: [
+              { endDate: null, date: targetDateUtc },
+              { date: { lte: targetDateUtc }, endDate: { gte: targetDateUtc } },
+            ],
+          },
+        })
+      : null;
 
     return {
       success: true,

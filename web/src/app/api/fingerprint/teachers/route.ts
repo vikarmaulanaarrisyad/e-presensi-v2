@@ -8,30 +8,22 @@ export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");
     const headerKey = request.headers.get("x-api-key");
-    const url = new URL(request.url);
-    const queryKey = url.searchParams.get("apiKey");
 
-    let apiKey = headerKey;
+    let apiKey = headerKey?.trim() || null;
     if (!apiKey && authHeader?.startsWith("Bearer ")) {
       apiKey = authHeader.replace("Bearer ", "").trim();
-    }
-    if (!apiKey && queryKey) {
-      apiKey = queryKey.trim();
     }
 
     if (!apiKey) {
       return NextResponse.json(
-        { error: "API Key diperlukan." },
+        { error: "API Key diperlukan pada header 'x-api-key' atau 'Authorization: Bearer <KEY>'." },
         { status: 401 }
       );
     }
 
     const madrasah = await getMadrasahByApiKey(apiKey);
     if (!madrasah) {
-      return NextResponse.json(
-        { error: "API Key tidak valid." },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: "API Key tidak valid." }, { status: 403 });
     }
 
     const teachers = await getTeachersForFingerprintMapping(madrasah.id);
@@ -42,7 +34,7 @@ export async function GET(request: NextRequest) {
         id: madrasah.id,
         name: madrasah.name,
       },
-      teachers: teachers.map((t: any) => ({
+      teachers: teachers.map((t) => ({
         id: t.id,
         name: t.name,
         nip: t.nip,
@@ -50,10 +42,10 @@ export async function GET(request: NextRequest) {
         position: t.position?.name || "-",
       })),
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("API Fingerprint Teachers Error:", error);
     return NextResponse.json(
-      { error: error?.message || "Internal server error" },
+      { error: error instanceof Error ? error.message : "Internal server error" },
       { status: 500 }
     );
   }

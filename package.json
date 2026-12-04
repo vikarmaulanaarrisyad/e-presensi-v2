@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
+    "deploy": "npm --prefix web run deploy",
     "start": "npm --prefix web run start",
     "lint": "npm --prefix web run lint",
-    "prisma:generate": "npm --prefix web run postinstall",
+    "prisma:generate": "npm --prefix web run prisma:generate",
     "agent": "npm --prefix solution-bridge-agent start"
   }
 }

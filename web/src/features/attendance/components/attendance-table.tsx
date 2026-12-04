@@ -224,11 +224,12 @@ export function AttendanceTable({
     );
   };
 
-  // Helper format full date
+  // Helper format full date (@db.Date stored at UTC midnight)
   const formatDateFull = (dateVal: string | Date) => {
     try {
       const d = new Date(dateVal);
       return d.toLocaleDateString("id-ID", {
+        timeZone: "UTC",
         weekday: "long",
         day: "numeric",
         month: "long",
@@ -281,8 +282,10 @@ export function AttendanceTable({
               <option value="ALL">Semua Status</option>
               <option value="PRESENT">Hadir Tepat Waktu</option>
               <option value="LATE">Terlambat</option>
+              <option value="DUTY">Dinas Luar</option>
               <option value="PERMIT">Izin</option>
               <option value="SICK">Sakit</option>
+              <option value="ABSENT">Alpa</option>
             </select>
           </div>
 

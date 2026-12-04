@@ -25,7 +25,7 @@ interface MobileCameraModalProps {
   distanceMeters: number;
   isInsideRadius: boolean;
   onClose: () => void;
-  onSubmit: (photoBase64: string, notes?: string) => Promise<void>;
+  onSubmit: (photoBase64: string, notes?: string) => Promise<boolean | void>;
 }
 
 export function MobileCameraModal({
@@ -121,12 +121,25 @@ export function MobileCameraModal({
 
     const id = window.requestAnimationFrame(() => {
       stopStream();
+      if (!isOpen) {
+        setCapturedPhoto(null);
+        setNotes("");
+        setCameraError(null);
+      }
     });
     return () => {
       window.cancelAnimationFrame(id);
       stopStream();
     };
   }, [isOpen, capturedPhoto, startCamera, stopStream]);
+
+  const handleCloseModal = () => {
+    stopStream();
+    setCapturedPhoto(null);
+    setNotes("");
+    setCameraError(null);
+    onClose();
+  };
 
   // Flip Camera Front / Back
   const toggleFacingMode = () => {
@@ -177,14 +190,17 @@ export function MobileCameraModal({
     ctx.fillText(madrasahName, 20, h - barHeight + 30);
 
     const now = new Date();
-    const timeStr = now.toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    }) + " WIB";
+    const timeStr =
+      now.toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }) + " WIB";
 
     ctx.fillStyle = "#FDE047"; // Yellow accent
     ctx.font = `600 ${Math.floor(w * 0.025)}px system-ui, sans-serif`;
@@ -239,7 +255,7 @@ export function MobileCameraModal({
         ctx.font = `${Math.floor(targetW * 0.026)}px system-ui, sans-serif`;
         ctx.fillStyle = "#FDE047";
         ctx.fillText(
-          `⏱️ ${new Date().toLocaleTimeString("id-ID")} WIB • ${madrasahName} (${distanceMeters.toFixed(1)}m)`,
+          `⏱️ ${new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })} WIB • ${madrasahName} (${distanceMeters.toFixed(1)}m)`,
           20,
           targetH - barHeight + 58
         );
@@ -257,8 +273,10 @@ export function MobileCameraModal({
     if (!capturedPhoto) return;
     setIsSubmitting(true);
     try {
-      await onSubmit(capturedPhoto, notes);
-      onClose();
+      const result = await onSubmit(capturedPhoto, notes);
+      if (result !== false) {
+        handleCloseModal();
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -294,8 +312,9 @@ export function MobileCameraModal({
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
+            type="button"
+            onClick={handleCloseModal}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -416,7 +435,6 @@ export function MobileCameraModal({
                   variant="outline"
                   onClick={() => {
                     setCapturedPhoto(null);
-                    startCamera();
                   }}
                   className="flex-1 border-slate-700 text-slate-300 hover:bg-slate-800 rounded-xl text-xs py-2.5"
                 >

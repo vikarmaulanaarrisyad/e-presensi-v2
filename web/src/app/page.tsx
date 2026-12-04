@@ -1,5 +1,20 @@
 import { LoginView } from "@/features/auth/components/login-view";
+import { auth } from "@/lib/auth";
+import { redirect } from "next/navigation";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  const session = await auth();
+  if (session?.user) {
+    if (session.user.role === "TEACHER") {
+      redirect("/guru");
+    } else if (session.user.role === "SUPERADMIN") {
+      redirect("/superadmin");
+    } else {
+      redirect("/admin");
+    }
+  }
+
   return <LoginView />;
 }

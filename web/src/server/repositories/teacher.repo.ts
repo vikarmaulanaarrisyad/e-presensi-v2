@@ -219,6 +219,31 @@ export async function createTeacher(madrasahId: string, input: TeacherInput) {
       isActive: input.isActive ?? true,
       positionId: input.positionId || null,
     },
+    select: {
+      id: true,
+      madrasahId: true,
+      positionId: true,
+      name: true,
+      gelarDepan: true,
+      gelarBelakang: true,
+      email: true,
+      nip: true,
+      nik: true,
+      pegId: true,
+      nuptk: true,
+      tempatLahir: true,
+      tanggalLahir: true,
+      gender: true,
+      statusKepegawaian: true,
+      jenisGtk: true,
+      role: true,
+      phone: true,
+      avatarUrl: true,
+      fingerprintPin: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+    },
   });
 }
 
@@ -261,6 +286,31 @@ export async function updateTeacher(
   return await prisma.user.update({
     where: { id: teacherId },
     data: updateData,
+    select: {
+      id: true,
+      madrasahId: true,
+      positionId: true,
+      name: true,
+      gelarDepan: true,
+      gelarBelakang: true,
+      email: true,
+      nip: true,
+      nik: true,
+      pegId: true,
+      nuptk: true,
+      tempatLahir: true,
+      tanggalLahir: true,
+      gender: true,
+      statusKepegawaian: true,
+      jenisGtk: true,
+      role: true,
+      phone: true,
+      avatarUrl: true,
+      fingerprintPin: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+    },
   });
 }
 
@@ -271,6 +321,13 @@ export async function toggleTeacherStatus(teacherId: string, isActive: boolean) 
   return await prisma.user.update({
     where: { id: teacherId },
     data: { isActive },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      isActive: true,
+      updatedAt: true,
+    },
   });
 }
 

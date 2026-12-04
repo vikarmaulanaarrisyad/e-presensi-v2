@@ -97,7 +97,15 @@ export async function fetchReportInitialData(madrasahId?: string) {
 
     const madrasah = await prisma.madrasah.findUnique({
       where: { id: targetMadrasahId },
-      include: {
+      select: {
+        id: true,
+        nsm: true,
+        npsn: true,
+        name: true,
+        address: true,
+        phone: true,
+        email: true,
+        isActive: true,
         settings: true,
       },
     });
@@ -451,37 +459,25 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
           const durMins = (durMinutes % 60).toString().padStart(2, "0");
           const durasi = durMinutes > 0 ? `${durHours}.${durMins}` : "00.00";
 
-          // Calculate real late minutes if status is LATE
+          // Calculate real late minutes if status is LATE (using WIB parts to avoid ICU dot separator bug)
           let terlambatMenit = "";
           if (existingLog.status === "LATE" && checkIn) {
-            const wibInStr = checkIn.toLocaleTimeString("id-ID", {
-              timeZone: "Asia/Jakarta",
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: false,
-            });
-            const [h, m] = wibInStr.split(":").map(Number);
-            const inMin = h * 60 + m;
+            const wibIn = getWibDateParts(checkIn);
+            const inMin = wibIn.hours * 60 + wibIn.minutes;
             const [schedH, schedM] = jamMasuk.replace(".", ":").split(":").map(Number);
             const schedMin = schedH * 60 + schedM;
-            const diff = Math.max(0, inMin - schedMin);
+            const diff = !isNaN(schedMin) ? Math.max(0, inMin - schedMin) : 0;
             terlambatMenit = diff > 0 ? String(diff) : "";
           }
 
           // Calculate real early departure minutes if check-out earlier than schedule
           let pulangCepatMenit = "";
           if (checkOut) {
-            const wibOutStr = checkOut.toLocaleTimeString("id-ID", {
-              timeZone: "Asia/Jakarta",
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: false,
-            });
-            const [outH, outM] = wibOutStr.split(":").map(Number);
-            const outMin = outH * 60 + outM;
+            const wibOut = getWibDateParts(checkOut);
+            const outMin = wibOut.hours * 60 + wibOut.minutes;
             const [schedOutH, schedOutM] = jamKeluar.replace(".", ":").split(":").map(Number);
             const schedOutMin = schedOutH * 60 + schedOutM;
-            const earlyDiff = schedOutMin - outMin;
+            const earlyDiff = !isNaN(schedOutMin) ? schedOutMin - outMin : 0;
             if (earlyDiff > 0) {
               pulangCepatMenit = String(earlyDiff);
             }
@@ -824,9 +820,9 @@ export async function fetchBapSptjmDataAction(params: {
   year?: number;
 }) {
   try {
-    const now = new Date();
-    const month = params.month ?? now.getMonth() + 1;
-    const year = params.year ?? now.getFullYear();
+    const wibNow = getWibDateParts();
+    const month = params.month ?? wibNow.month;
+    const year = params.year ?? wibNow.year;
 
     const guard = await requireMadrasahAdmin(
       params.madrasahId === "default" || !params.madrasahId ? undefined : params.madrasahId
@@ -835,7 +831,16 @@ export async function fetchBapSptjmDataAction(params: {
 
     const madrasah = await prisma.madrasah.findUnique({
       where: { id: targetMadrasahId },
-      include: { settings: true },
+      select: {
+        id: true,
+        nsm: true,
+        npsn: true,
+        name: true,
+        address: true,
+        phone: true,
+        email: true,
+        settings: true,
+      },
     });
 
     if (!madrasah) {
@@ -995,8 +1000,13 @@ export async function fetchBapSptjmDataAction(params: {
 
     let totalAttendancePercentageSum = 0;
 
+    const effectiveWorkDateSet = new Set(effectiveWorkDateKeys);
+
     const rows: BapTeacherRow[] = teachers.map((teacher, index) => {
-      const teacherLogs = logsByUser.get(teacher.id) || [];
+      // Only count attendance logs on effective workdays so BAP totals match Laporan Harian
+      const teacherLogs = (logsByUser.get(teacher.id) || []).filter((l) =>
+        effectiveWorkDateSet.has(new Date(l.date).toISOString().slice(0, 10))
+      );
 
       const hadir = teacherLogs.filter((l) => l.status === "PRESENT").length;
       const dinasLuar = teacherLogs.filter((l) => l.status === "DUTY").length;

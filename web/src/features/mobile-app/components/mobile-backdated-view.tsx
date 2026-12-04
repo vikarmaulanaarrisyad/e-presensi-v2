@@ -148,7 +148,7 @@ export function MobileBackdatedView({ data, onSuccess }: MobileBackdatedViewProp
     isLockedByPermit ||
     isAlreadyComplete ||
     ((backdatedType === "FULL" || backdatedType === "CHECK_IN") && hasExistingCheckIn) ||
-    (backdatedType === "CHECK_OUT" && hasExistingCheckOut);
+    (backdatedType === "CHECK_OUT" && (!hasExistingCheckIn || hasExistingCheckOut));
 
   // Handle Photo File Upload with client-side canvas compression
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -530,7 +530,7 @@ export function MobileBackdatedView({ data, onSuccess }: MobileBackdatedViewProp
 
               <button
                 type="button"
-                disabled={isLockedByPermit || hasExistingCheckOut}
+                disabled={isLockedByPermit || !hasExistingCheckIn || hasExistingCheckOut}
                 onClick={() => setBackdatedType("CHECK_OUT")}
                 className={`py-3 px-2 rounded-xl text-[11px] font-bold transition-all border flex flex-col items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   backdatedType === "CHECK_OUT"
@@ -539,7 +539,9 @@ export function MobileBackdatedView({ data, onSuccess }: MobileBackdatedViewProp
                 }`}
               >
                 <span className="leading-tight">Scan Keluar</span>
-                <span className="text-[9px] opacity-80 font-normal">Jam Pulang Saja</span>
+                <span className="text-[9px] opacity-80 font-normal">
+                  {hasExistingCheckIn ? "Jam Pulang Saja" : "Perlu Scan Masuk"}
+                </span>
               </button>
             </div>
           </div>

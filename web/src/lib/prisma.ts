@@ -4,39 +4,28 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
-// Check if cached instance is missing new models or fields and force refresh
-const isPrismaStale = (client: any) => {
-  if (!client) return false;
+// Dev-only staleness check after `prisma generate` during HMR
+const isPrismaStale = (client: PrismaClient) => {
   if (!("position" in client)) return true;
   if (!("fingerprintSyncLog" in client)) return true;
-  try {
-    const fields = client._runtimeDataModel?.models?.MadrasahSetting?.fields || [];
-    if (!fields.some((f: any) => f.name === "allowBackdatedAttendance")) {
-      return true;
-    }
-  } catch {
-    // ignore
-  }
+  if (!("passwordResetToken" in client)) return true;
   return false;
 };
 
-if (globalForPrisma.prisma && isPrismaStale(globalForPrisma.prisma)) {
-  try {
-    (globalForPrisma.prisma as any)?.$disconnect?.();
-  } catch {
-    // ignore
-  }
+if (
+  process.env.NODE_ENV !== "production" &&
+  globalForPrisma.prisma &&
+  isPrismaStale(globalForPrisma.prisma)
+) {
+  globalForPrisma.prisma.$disconnect().catch(() => {});
   globalForPrisma.prisma = undefined;
 }
-
 
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
-    log:
-      process.env.NODE_ENV === "development"
-        ? ["query", "error", "warn"]
-        : ["error"],
+    log: process.env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],
   });
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+// Cache unconditionally to prevent duplicate connection pools across route bundles in Passenger/Node
+globalForPrisma.prisma = prisma;

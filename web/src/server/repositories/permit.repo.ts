@@ -230,6 +230,14 @@ async function applyPermitToAttendanceLogs(
       update: {
         status: targetStatus,
         notes: data.notes,
+        checkInTime: null,
+        checkInLat: null,
+        checkInLng: null,
+        checkInDistance: null,
+        checkOutTime: null,
+        checkOutLat: null,
+        checkOutLng: null,
+        checkOutDistance: null,
         checkInPhotoUrl: data.attachmentUrl || undefined,
       },
     });
@@ -240,12 +248,23 @@ async function applyPermitToAttendanceLogs(
  * Ambil seluruh permohonan izin berstatus PENDING untuk notifikasi navbar & modal approval
  */
 export async function getPendingPermits(madrasahId: string, limit = 10) {
+  const safeLimit = Math.min(50, Math.max(1, limit));
   return await prisma.permitRequest.findMany({
     where: {
       madrasahId,
       status: "PENDING",
     },
-    include: {
+    select: {
+      id: true,
+      madrasahId: true,
+      userId: true,
+      type: true,
+      status: true,
+      startDate: true,
+      endDate: true,
+      totalDays: true,
+      notes: true,
+      createdAt: true,
       user: {
         select: {
           id: true,
@@ -259,7 +278,7 @@ export async function getPendingPermits(madrasahId: string, limit = 10) {
     orderBy: {
       createdAt: "desc",
     },
-    take: limit,
+    take: safeLimit,
   });
 }
 
@@ -299,14 +318,27 @@ export async function approvePermit(
       throw new Error(`Permohonan sudah berstatus ${permit.status}.`);
     }
 
-    const updated = await tx.permitRequest.update({
-      where: { id: permitId },
+    // Atomic conditional update to prevent TOCTOU race with concurrent cancel/reject
+    const claimed = await tx.permitRequest.updateMany({
+      where: {
+        id: permitId,
+        status: "PENDING",
+        ...(madrasahId ? { madrasahId } : {}),
+      },
       data: {
         status: "APPROVED",
         approvedById: adminUserId,
         approvedAt: new Date(),
         rejectionReason: null,
       },
+    });
+
+    if (claimed.count !== 1) {
+      throw new Error("Permohonan izin sudah diproses atau dibatalkan sebelumnya.");
+    }
+
+    const updated = await tx.permitRequest.findUniqueOrThrow({
+      where: { id: permitId },
       include: {
         user: { select: { id: true, name: true } },
       },
@@ -352,14 +384,26 @@ export async function rejectPermit(
       throw new Error(`Permohonan sudah berstatus ${permit.status}.`);
     }
 
-    const updated = await tx.permitRequest.update({
-      where: { id: permitId },
+    const claimed = await tx.permitRequest.updateMany({
+      where: {
+        id: permitId,
+        status: "PENDING",
+        ...(madrasahId ? { madrasahId } : {}),
+      },
       data: {
         status: "REJECTED",
         approvedById: adminUserId,
         approvedAt: new Date(),
         rejectionReason: rejectionReason || "Ditolak oleh pimpinan madrasah.",
       },
+    });
+
+    if (claimed.count !== 1) {
+      throw new Error("Permohonan izin sudah diproses atau dibatalkan sebelumnya.");
+    }
+
+    const updated = await tx.permitRequest.findUniqueOrThrow({
+      where: { id: permitId },
       include: {
         user: { select: { id: true, name: true } },
       },
@@ -396,24 +440,19 @@ export async function getTeacherPermits(userId: string, limit = 20) {
  * Batalkan permohonan izin oleh guru sendiri (hanya untuk status PENDING)
  */
 export async function cancelTeacherPermit(userId: string, permitId: string) {
-  const permit = await prisma.permitRequest.findFirst({
+  const deleted = await prisma.permitRequest.deleteMany({
     where: {
       id: permitId,
       userId,
+      status: "PENDING",
     },
   });
 
-  if (!permit) {
-    throw new Error("Permohonan izin tidak ditemukan.");
+  if (deleted.count !== 1) {
+    throw new Error(
+      "Permohonan tidak ditemukan atau sudah diproses (hanya status Menunggu yang dapat dibatalkan)."
+    );
   }
-
-  if (permit.status !== "PENDING") {
-    throw new Error("Hanya permohonan berstatus Menunggu (PENDING) yang dapat dibatalkan.");
-  }
-
-  await prisma.permitRequest.delete({
-    where: { id: permit.id },
-  });
 
   return { success: true };
 }
@@ -430,11 +469,11 @@ export async function getAllPermits(
     limit?: number;
   }
 ) {
-  const page = filter?.page || 1;
-  const limit = filter?.limit || 20;
+  const page = Math.max(1, filter?.page || 1);
+  const limit = Math.min(100, Math.max(1, filter?.limit || 20));
   const skip = (page - 1) * limit;
 
-  const whereClause: any = {
+  const whereClause: Record<string, unknown> = {
     madrasahId,
   };
 

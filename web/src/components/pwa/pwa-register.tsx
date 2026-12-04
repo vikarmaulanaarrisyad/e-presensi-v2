@@ -241,10 +241,10 @@ export function PwaRegister() {
       {/* FLOATING BOTTOM PWA INSTALL BANNER                                  */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {!isStandalone && !isDismissed && (isInstallable || isIos) && (
-        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-sm z-50 animate-in slide-in-from-bottom-5 duration-300">
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-[#00288e]/20 dark:border-slate-800 shadow-2xl flex items-center justify-between gap-3">
+        <div className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-sm z-40 animate-in slide-in-from-bottom-5 duration-300">
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-600/20 dark:border-slate-800 shadow-2xl flex items-center justify-between gap-3">
             {/* Logo App */}
-            <div className="size-12 rounded-xl bg-gradient-to-tr from-[#00288e] to-[#1e40af] p-0.5 shadow-md shrink-0 flex items-center justify-center">
+            <div className="size-12 rounded-xl bg-gradient-to-tr from-[#065f46] to-[#047857] p-0.5 shadow-md shrink-0 flex items-center justify-center">
               <img
                 src="/icons/icon-192x192.png"
                 alt="E-Presensi Logo"

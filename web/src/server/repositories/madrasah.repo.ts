@@ -3,7 +3,19 @@ import { toUtcMidnight } from "@/lib/date-utils";
 
 export async function getAllMadrasahs() {
   return await prisma.madrasah.findMany({
-    include: {
+    select: {
+      id: true,
+      nsm: true,
+      npsn: true,
+      name: true,
+      address: true,
+      phone: true,
+      email: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+      googleDriveEnabled: true,
+      googleDriveEmail: true,
       settings: true,
       _count: {
         select: {

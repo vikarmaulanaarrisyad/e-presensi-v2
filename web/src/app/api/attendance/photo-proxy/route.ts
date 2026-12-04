@@ -85,16 +85,15 @@ export async function GET(req: NextRequest) {
     }
 
     const fileId = extractDriveFileId(targetUrl);
-    if (!fileId) {
-      return new NextResponse("ID file Google Drive tidak ditemukan pada URL.", { status: 400 });
+    if (!fileId || fileId.length < 15) {
+      return new NextResponse("ID file Google Drive tidak valid.", { status: 400 });
     }
 
-    // 3. Multi-tenant ownership & authorization check for the requested fileId
+    // 3. Multi-tenant ownership & authorization check for the requested fileId (attendance, permits & journals)
     let ownerMadrasahId: string | null = sessionUser.madrasahId ?? null;
 
     if (sessionUser.role === "TEACHER") {
-      // Teacher may ONLY access photos belonging to their own attendance/permits
-      const [ownLog, ownPermit] = await Promise.all([
+      const [ownLog, ownPermit, ownJournal] = await Promise.all([
         prisma.attendanceLog.findFirst({
           where: {
             userId: sessionUser.id,
@@ -112,17 +111,25 @@ export async function GET(req: NextRequest) {
           },
           select: { madrasahId: true },
         }),
+        prisma.teachingJournal.findFirst({
+          where: {
+            userId: sessionUser.id,
+            photoUrl: { contains: fileId },
+          },
+          select: { madrasahId: true },
+        }),
       ]);
 
-      if (!ownLog && !ownPermit) {
+      if (!ownLog && !ownPermit && !ownJournal) {
         return new NextResponse("Akses ditolak: Foto bukan milik akun Anda.", { status: 403 });
       }
-      ownerMadrasahId = ownLog?.madrasahId ?? ownPermit?.madrasahId ?? ownerMadrasahId;
+      ownerMadrasahId =
+        ownLog?.madrasahId ?? ownPermit?.madrasahId ?? ownJournal?.madrasahId ?? ownerMadrasahId;
     } else if (sessionUser.role === "ADMIN_MADRASAH") {
       if (!sessionUser.madrasahId) {
         return new NextResponse("Akses ditolak: Madrasah tidak ditemukan.", { status: 403 });
       }
-      const [tenantLog, tenantPermit] = await Promise.all([
+      const [tenantLog, tenantPermit, tenantJournal] = await Promise.all([
         prisma.attendanceLog.findFirst({
           where: {
             madrasahId: sessionUser.madrasahId,
@@ -140,16 +147,23 @@ export async function GET(req: NextRequest) {
           },
           select: { madrasahId: true },
         }),
+        prisma.teachingJournal.findFirst({
+          where: {
+            madrasahId: sessionUser.madrasahId,
+            photoUrl: { contains: fileId },
+          },
+          select: { madrasahId: true },
+        }),
       ]);
 
-      if (!tenantLog && !tenantPermit) {
+      if (!tenantLog && !tenantPermit && !tenantJournal) {
         return new NextResponse("Akses ditolak: Foto tidak ditemukan pada madrasah Anda.", {
           status: 403,
         });
       }
       ownerMadrasahId = sessionUser.madrasahId;
     } else if (sessionUser.role === "SUPERADMIN") {
-      const [anyLog, anyPermit] = await Promise.all([
+      const [anyLog, anyPermit, anyJournal] = await Promise.all([
         prisma.attendanceLog.findFirst({
           where: {
             OR: [
@@ -165,9 +179,17 @@ export async function GET(req: NextRequest) {
           },
           select: { madrasahId: true },
         }),
+        prisma.teachingJournal.findFirst({
+          where: {
+            photoUrl: { contains: fileId },
+          },
+          select: { madrasahId: true },
+        }),
       ]);
-      ownerMadrasahId = anyLog?.madrasahId ?? anyPermit?.madrasahId ?? null;
+      ownerMadrasahId = anyLog?.madrasahId ?? anyPermit?.madrasahId ?? anyJournal?.madrasahId ?? null;
     }
+
+    const MAX_IMAGE_BYTES = 6 * 1024 * 1024; // 6 MB cap to prevent OOM on shared hosting
 
     // 4. Try fetching from Google CDN without Referer
     try {
@@ -178,27 +200,34 @@ export async function GET(req: NextRequest) {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         },
-        cache: "force-cache",
+        signal: AbortSignal.timeout(10000),
       });
 
       if (fetchRes.ok) {
         const contentType = fetchRes.headers.get("content-type") || "image/jpeg";
-        if (contentType.startsWith("image/") && !contentType.includes("svg")) {
+        const contentLen = Number(fetchRes.headers.get("content-length") || 0);
+        if (
+          contentType.startsWith("image/") &&
+          !contentType.includes("svg") &&
+          contentLen <= MAX_IMAGE_BYTES
+        ) {
           const arrayBuffer = await fetchRes.arrayBuffer();
-          const buffer = Buffer.from(arrayBuffer);
+          if (arrayBuffer.byteLength <= MAX_IMAGE_BYTES) {
+            const buffer = Buffer.from(arrayBuffer);
 
-          return new NextResponse(buffer, {
-            status: 200,
-            headers: {
-              "Content-Type": contentType,
-              "Content-Length": String(buffer.length),
-              "Cache-Control": "private, max-age=3600",
-              "X-Content-Type-Options": "nosniff",
-              ...(isDownload && {
-                "Content-Disposition": `attachment; filename="presensi-${Date.now()}.jpg"`,
-              }),
-            },
-          });
+            return new NextResponse(buffer, {
+              status: 200,
+              headers: {
+                "Content-Type": contentType,
+                "Content-Length": String(buffer.length),
+                "Cache-Control": "private, max-age=3600",
+                "X-Content-Type-Options": "nosniff",
+                ...(isDownload && {
+                  "Content-Disposition": `attachment; filename="presensi-${Date.now()}.jpg"`,
+                }),
+              },
+            });
+          }
         }
       }
     } catch (cdnErr) {
@@ -263,20 +292,32 @@ export async function GET(req: NextRequest) {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         },
+        signal: AbortSignal.timeout(10000),
       });
       const contentType = ucRes.headers.get("content-type") || "";
-      if (ucRes.ok && contentType.startsWith("image/") && !contentType.includes("svg")) {
+      const contentLen = Number(ucRes.headers.get("content-length") || 0);
+      if (
+        ucRes.ok &&
+        contentType.startsWith("image/") &&
+        !contentType.includes("svg") &&
+        contentLen <= MAX_IMAGE_BYTES
+      ) {
         const arrayBuffer = await ucRes.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        return new NextResponse(buffer, {
-          status: 200,
-          headers: {
-            "Content-Type": contentType,
-            "Content-Length": String(buffer.length),
-            "Cache-Control": "private, max-age=3600",
-            "X-Content-Type-Options": "nosniff",
-          },
-        });
+        if (arrayBuffer.byteLength <= MAX_IMAGE_BYTES) {
+          const buffer = Buffer.from(arrayBuffer);
+          return new NextResponse(buffer, {
+            status: 200,
+            headers: {
+              "Content-Type": contentType,
+              "Content-Length": String(buffer.length),
+              "Cache-Control": "private, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+              ...(isDownload && {
+                "Content-Disposition": `attachment; filename="presensi-${Date.now()}.jpg"`,
+              }),
+            },
+          });
+        }
       }
     } catch {
       // ignore

@@ -45,6 +45,12 @@ import {
   swalClose,
   swalConfirm,
 } from "@/lib/swal";
+import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
+
+function getLocalTodayStr(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 export interface JournalItem {
   id: string;
@@ -119,7 +125,7 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
 
   // Form State
   const [formUserId, setFormUserId] = useState<string>(teachers[0]?.id || "");
-  const [formDate, setFormDate] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [formDate, setFormDate] = useState<string>(() => getLocalTodayStr());
   const [formClass, setFormClass] = useState<string>("VII A");
   const [formSubject, setFormSubject] = useState<string>("Al-Qur'an Hadits");
   const [formHours, setFormHours] = useState<string>("Jam 1 - 2 (07.15 - 08.35)");
@@ -170,7 +176,7 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
 
   // Filtered Journals based on Period & Search
   const filteredJournals = useMemo(() => {
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = getLocalTodayStr();
     const currentMonth = todayStr.substring(0, 7); // "YYYY-MM"
 
     return journals.filter((j) => {
@@ -214,7 +220,7 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
   const handleOpenCreate = () => {
     setJournalToEdit(null);
     setFormUserId(teachers[0]?.id || "");
-    setFormDate(new Date().toISOString().split("T")[0]);
+    setFormDate(getLocalTodayStr());
     setFormClass("VII A");
     setFormSubject("Al-Qur'an Hadits");
     setFormHours("Jam 1 - 2 (07.15 - 08.35)");
@@ -312,7 +318,7 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
       "Hapus Jurnal Pembelajaran?",
       `Apakah Anda yakin ingin menghapus jurnal "${j.topicTitle}" (${j.subjectName} - ${j.className})?`,
       "Ya, Hapus Jurnal",
-      "error"
+      "Batal"
     );
 
     if (!confirmed) return;
@@ -803,8 +809,13 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
                             title="Klik untuk melihat foto"
                           >
                             <img
-                              src={j.photoUrl}
+                              src={
+                                j.photoUrl.startsWith("data:")
+                                  ? j.photoUrl
+                                  : getOptimizedPhotoUrl(j.photoUrl)
+                              }
                               alt="Bukti KBM"
+                              referrerPolicy="no-referrer"
                               className="size-full object-cover group-hover/img:scale-110 transition-transform"
                             />
                           </button>
@@ -869,7 +880,7 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
       {/* ── DETAIL MODAL JURNAL KBM (Matching Teacher Detail Modal) ── */}
       {journalDetail && (
         <div 
-          className="fixed inset-0 z-50 bg-transparent flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
           onClick={() => setJournalDetail(null)}
         >
           <div 
@@ -987,8 +998,13 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
                   </span>
                   <div className="rounded-xl overflow-hidden border border-border bg-slate-950 flex items-center justify-center max-h-56">
                     <img
-                      src={journalDetail.photoUrl}
+                      src={
+                        journalDetail.photoUrl.startsWith("data:")
+                          ? journalDetail.photoUrl
+                          : getOptimizedPhotoUrl(journalDetail.photoUrl)
+                      }
                       alt="Foto Dokumentasi KBM"
+                      referrerPolicy="no-referrer"
                       className="max-h-56 w-auto object-contain cursor-pointer hover:scale-105 transition-transform"
                       onClick={() =>
                         setPreviewPhoto({
@@ -1033,7 +1049,7 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
       {/* ── CREATE / EDIT JURNAL FORM MODAL ── */}
       {isFormModalOpen && (
         <div 
-          className="fixed inset-0 z-50 bg-transparent flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
           onClick={() => {
             setIsFormModalOpen(false);
             setJournalToEdit(null);
@@ -1219,8 +1235,13 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
                 {formPhoto ? (
                   <div className="relative rounded-xl overflow-hidden border border-border h-32 bg-slate-900 group">
                     <img
-                      src={formPhoto}
+                      src={
+                        formPhoto.startsWith("data:")
+                          ? formPhoto
+                          : getOptimizedPhotoUrl(formPhoto)
+                      }
                       alt="Pratinjau Foto"
+                      referrerPolicy="no-referrer"
                       className="size-full object-cover"
                     />
                     <button
@@ -1244,13 +1265,16 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file) {
-                          const reader = new FileReader();
-                          reader.onloadend = () => {
-                            setFormPhoto(reader.result as string);
-                          };
-                          reader.readAsDataURL(file);
+                        if (!file) return;
+                        if (file.size > 2 * 1024 * 1024) {
+                          swalError("File Terlalu Besar", "Ukuran foto maksimal adalah 2MB.");
+                          return;
                         }
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                          setFormPhoto(reader.result as string);
+                        };
+                        reader.readAsDataURL(file);
                       }}
                     />
                   </label>
@@ -1302,8 +1326,13 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
             </div>
             <div className="p-2 bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-hidden">
               <img
-                src={previewPhoto.url}
+                src={
+                  previewPhoto.url.startsWith("data:")
+                    ? previewPhoto.url
+                    : getOptimizedPhotoUrl(previewPhoto.url)
+                }
                 alt="Foto Dokumentasi KBM"
+                referrerPolicy="no-referrer"
                 className="max-h-[70vh] w-auto object-contain rounded-lg"
               />
             </div>

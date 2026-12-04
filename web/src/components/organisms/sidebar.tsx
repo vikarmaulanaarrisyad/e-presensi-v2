@@ -18,6 +18,7 @@ import {
   BookOpen,
   Fingerprint,
   ClipboardCheck,
+  DatabaseBackup,
   Menu,
   X
 } from "lucide-react";
@@ -39,7 +40,9 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const isSuperadmin = pathname.startsWith("/superadmin");
+  const isSuperadminRole = userRole === "SUPERADMIN";
+  const isSuperadminRoute = pathname.startsWith("/superadmin");
+  const isSuperadmin = isSuperadminRoute;
 
   const effectiveMadrasahName = madrasahName || (isSuperadmin ? "Pusat Kendali GTK" : "Madrasah");
   const effectiveUserName = userName || (isSuperadmin ? "Superadministrator" : "Operator Madrasah");
@@ -72,10 +75,31 @@ export function Sidebar({
               icon: LayoutDashboard,
               badge: "Monitor",
             },
+            {
+              title: "Backup & Restore",
+              href: "/superadmin/backup",
+              icon: DatabaseBackup,
+              badge: "Full DB",
+            },
           ],
         },
       ]
     : [
+        ...(isSuperadminRole
+          ? [
+              {
+                groupLabel: "SUPERADMIN",
+                items: [
+                  {
+                    title: "Kembali ke Superadmin",
+                    href: "/superadmin",
+                    icon: Building2,
+                    badge: "Pusat",
+                  },
+                ],
+              },
+            ]
+          : []),
         {
           groupLabel: "MENU UTAMA",
           items: [
@@ -118,13 +142,13 @@ export function Sidebar({
               title: "Jam Kerja & Libur",
               href: "/admin/settings",
               icon: Clock,
-              badge: "Kemenag",
+              badge: "Jadwal",
             },
             {
               title: "Radius Geofencing",
               href: "/admin/geofence",
               icon: MapPin,
-              badge: "50m",
+              badge: "GPS",
             },
             {
               title: "Mesin Fingerprint",
@@ -149,16 +173,22 @@ export function Sidebar({
               icon: BookOpen,
               badge: "Baru",
             },
+            {
+              title: "Backup & Restore",
+              href: "/admin/backup",
+              icon: DatabaseBackup,
+              badge: "JSON",
+            },
           ],
         },
         {
           groupLabel: "PORTAL MOBILE GURU",
           items: [
             {
-              title: "Aplikasi Mobile Guru",
+              title: "Portal Mobile Guru",
               href: "/guru",
               icon: Smartphone,
-              badge: "Flutter UI",
+              badge: "PWA",
             },
           ],
         },

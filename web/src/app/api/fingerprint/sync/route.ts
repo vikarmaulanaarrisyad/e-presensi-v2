@@ -6,33 +6,27 @@ import {
   type FingerprintRawLog,
 } from "@/server/repositories/fingerprint.repo";
 
+const MAX_SYNC_BATCH_SIZE = 1000;
+const ALLOWED_SOURCES = new Set<"AGENT" | "MANUAL_USB" | "ADMS">([
+  "AGENT",
+  "MANUAL_USB",
+  "ADMS",
+]);
+
 function extractApiKey(request: NextRequest): string | null {
-  // 1. Cek header x-api-key
   const headerKey = request.headers.get("x-api-key");
   if (headerKey && headerKey.trim().length > 0) {
     return headerKey.trim();
   }
 
-  // 2. Cek Authorization: Bearer <key>
   const authHeader = request.headers.get("authorization");
   if (authHeader && authHeader.startsWith("Bearer ")) {
     return authHeader.replace("Bearer ", "").trim();
   }
 
-  // 3. Cek query parameter ?apiKey=...
-  const url = new URL(request.url);
-  const queryKey = url.searchParams.get("apiKey");
-  if (queryKey && queryKey.trim().length > 0) {
-    return queryKey.trim();
-  }
-
   return null;
 }
 
-/**
- * GET /api/fingerprint/sync
- * Endpoint Healthcheck & Test Koneksi Bridge Agent
- */
 export async function GET(request: NextRequest) {
   try {
     const apiKey = extractApiKey(request);
@@ -64,28 +58,24 @@ export async function GET(request: NextRequest) {
         id: madrasah.id,
         name: madrasah.name,
         nsm: madrasah.nsm,
-        lastSync: (madrasah as any).fingerprintLastSync || null,
+        lastSync: madrasah.fingerprintLastSync || null,
         settings: {
-          workStartTime: (madrasah as any).settings?.workStartTime || "07:00",
-          lateThreshold: (madrasah as any).settings?.lateThreshold || "07:15",
-          workEndTime: (madrasah as any).settings?.workEndTime || "14:00",
+          workStartTime: madrasah.settings?.workStartTime || "07:00",
+          lateThreshold: madrasah.settings?.lateThreshold || "07:15",
+          workEndTime: madrasah.settings?.workEndTime || "14:00",
         },
       },
       serverTime: new Date().toISOString(),
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("API Fingerprint GET Error:", error);
     return NextResponse.json(
-      { success: false, error: error?.message || "Internal server error" },
+      { success: false, error: error instanceof Error ? error.message : "Internal server error" },
       { status: 500 }
     );
   }
 }
 
-/**
- * POST /api/fingerprint/sync
- * Menerima Batch Log Presensi dari Bridge Agent di PC lokal sekolah
- */
 export async function POST(request: NextRequest) {
   try {
     const apiKey = extractApiKey(request);
@@ -118,13 +108,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Tangani pelaporan aktivitas upload pengguna/guru ke mesin dari Bridge Agent
     if (body.action === "REPORT_USER_UPLOAD" || body.source === "AGENT_UPLOAD_USERS") {
-      const userCount = Number(body.count || 0);
+      const userCount = Math.max(0, Math.min(10000, Number(body.count || 0)));
       await recordFingerprintActivityLog(madrasah.id, {
         totalRecords: userCount,
         status: "SUCCESS",
-        message: body.message || `Berhasil mengunggah ${userCount} data guru ke mesin Solution via Bridge Agent`,
+        message:
+          typeof body.message === "string" && body.message.trim()
+            ? body.message.slice(0, 500)
+            : `Berhasil mengunggah ${userCount} data guru ke mesin Solution via Bridge Agent`,
         source: "AGENT_UPLOAD_USERS",
       });
 
@@ -134,7 +126,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Normalisasi format logs
     let rawLogs: FingerprintRawLog[] = [];
     let source: "AGENT" | "MANUAL_USB" | "ADMS" = "AGENT";
 
@@ -142,10 +133,21 @@ export async function POST(request: NextRequest) {
       rawLogs = body;
     } else if (body.logs && Array.isArray(body.logs)) {
       rawLogs = body.logs;
-      if (body.source) source = body.source;
+      if (typeof body.source === "string" && ALLOWED_SOURCES.has(body.source as "AGENT" | "MANUAL_USB" | "ADMS")) {
+        source = body.source as "AGENT" | "MANUAL_USB" | "ADMS";
+      }
     } else if (body.pin && body.timestamp) {
-      // Single log scan
       rawLogs = [body];
+    }
+
+    if (rawLogs.length > MAX_SYNC_BATCH_SIZE) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Maksimal ${MAX_SYNC_BATCH_SIZE} log per batch sinkronisasi. Pecah pengiriman menjadi beberapa batch.`,
+        },
+        { status: 413 }
+      );
     }
 
     if (rawLogs.length === 0) {
@@ -162,22 +164,17 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Eksekusi pemrosesan presensi
-    const result = await processFingerprintAttendanceBatch(
-      madrasah.id,
-      rawLogs,
-      source
-    );
+    const result = await processFingerprintAttendanceBatch(madrasah.id, rawLogs, source);
 
     return NextResponse.json({
       success: true,
       message: result.message,
       result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("API Fingerprint POST Sync Error:", error);
     return NextResponse.json(
-      { success: false, error: error?.message || "Internal server error" },
+      { success: false, error: error instanceof Error ? error.message : "Internal server error" },
       { status: 500 }
     );
   }

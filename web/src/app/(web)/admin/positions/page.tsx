@@ -5,7 +5,7 @@ import { fetchPositionsData } from "@/server/actions/position.actions";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Master Jabatan & Kepala Madrasah | E-Presensi Kemenag",
+  title: "Master Jabatan & Kepala Madrasah | E-Presensi GTK",
   description: "Kelola data master jabatan, kepala madrasah, dan struktur organisasi pegawai madrasah.",
 };
 

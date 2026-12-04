@@ -21,10 +21,19 @@ export async function getMadrasahDashboardData(madrasahId: string) {
 
   // Concurrent SQL queries execution with Promise.all for high performance
   const [madrasah, totalTeachers, statusAggregates, todayLogs, weeklyLogs] = await Promise.all([
-    // 1. Get Madrasah & Geofence settings
+    // 1. Get Madrasah & Geofence settings (exclude secrets)
     prisma.madrasah.findUnique({
       where: { id: madrasahId },
-      include: {
+      select: {
+        id: true,
+        nsm: true,
+        npsn: true,
+        name: true,
+        address: true,
+        phone: true,
+        email: true,
+        isActive: true,
+        googleDriveEnabled: true,
         settings: true,
       },
     }),
@@ -337,7 +346,15 @@ export async function getTeachersAttendanceByDate(
   const [madrasah, teachers, logs] = await Promise.all([
     prisma.madrasah.findUnique({
       where: { id: madrasahId },
-      include: {
+      select: {
+        id: true,
+        nsm: true,
+        npsn: true,
+        name: true,
+        address: true,
+        phone: true,
+        email: true,
+        isActive: true,
         settings: true,
       },
     }),

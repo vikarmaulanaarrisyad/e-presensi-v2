@@ -61,10 +61,18 @@ if (!fs.existsSync(envPath)) {
 const CLOUD_URL = (process.env.EP_CLOUD_URL || "").trim().replace(/\/$/, "");
 const API_KEY = (process.env.EP_API_KEY || "").trim();
 const MACHINE_IP = (process.env.FP_MACHINE_IP || "192.168.1.201").trim();
-const MACHINE_PORT = parseInt(process.env.FP_MACHINE_PORT || "4370", 10);
-const TIMEOUT = parseInt(process.env.FP_TIMEOUT || "10000", 10);
-const INTERVAL_MIN = Math.max(1, parseInt(process.env.SYNC_INTERVAL_MINUTES || "2", 10));
-const LOOKBACK_DAYS = parseInt(process.env.SYNC_DAYS_LOOKBACK || "1", 10);
+const MACHINE_PORT = parseInt(process.env.FP_MACHINE_PORT || "4370", 10) || 4370;
+const TIMEOUT = parseInt(process.env.FP_TIMEOUT || "10000", 10) || 10000;
+const INTERVAL_MIN = Math.max(1, parseInt(process.env.SYNC_INTERVAL_MINUTES || "2", 10) || 2);
+const LOOKBACK_DAYS = Math.max(1, parseInt(process.env.SYNC_DAYS_LOOKBACK || "1", 10) || 1);
+const HTTP_TIMEOUT_MS = 15000;
+const PUSH_CHUNK_SIZE = 500;
+let isSyncing = false;
+
+if (!CLOUD_URL || !/^https?:\/\//i.test(CLOUD_URL)) {
+  logError("EP_CLOUD_URL belum diisi atau tidak valid (harus diawali http:// atau https://)!");
+  process.exit(1);
+}
 
 if (!API_KEY || API_KEY.includes("ganti_dengan_api_key")) {
   logError("EP_API_KEY belum diisi di file .env!");
@@ -75,9 +83,13 @@ if (!API_KEY || API_KEY.includes("ganti_dengan_api_key")) {
 /**
  * Encode paket data pengguna 72-byte untuk protokol Solution / ZKTeco Standalone (CMD_USER_WRQ = 8)
  */
-function encodeUserData72(user) {
+function encodeUserData72(user, fallbackUid = 1) {
   const buf = Buffer.alloc(72, 0);
-  const uid = parseInt(user.pin, 10) || 1;
+  const parsedUid = parseInt(user.pin, 10);
+  const uid =
+    Number.isFinite(parsedUid) && parsedUid >= 1 && parsedUid <= 65535
+      ? parsedUid
+      : Math.max(1, Math.min(65535, fallbackUid));
   const pin = String(user.pin || "").trim();
   const name = String(user.name || "").replace(/[\t\r\n]/g, " ").trim().slice(0, 24);
   const password = String(user.password || "").trim().slice(0, 8);
@@ -110,10 +122,25 @@ function encodeUserData72(user) {
 function makeStartEnrollData(pin, fingerId = 1) {
   const buf = Buffer.alloc(26, 0);
   const pinStr = String(pin).trim();
+  const safeFingerId = Math.max(0, Math.min(9, parseInt(String(fingerId), 10) || 0));
   buf.write(pinStr, 0, Math.min(pinStr.length, 24), "ascii");
-  buf.writeUInt8(fingerId, 24); // Index jari: 0=Jempol Kanan, 1=Telunjuk Kanan, dst
+  buf.writeUInt8(safeFingerId, 24);
   buf.writeUInt8(1, 25); // Flag
   return buf;
+}
+
+/**
+ * Format Date dari mesin menjadi wall-clock string "YYYY-MM-DD HH:mm:ss"
+ * agar tidak bergeser bila timezone Windows PC berbeda dari WIB.
+ */
+function formatWallClockTimestamp(date) {
+  const y = date.getFullYear();
+  const mo = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  const h = String(date.getHours()).padStart(2, "0");
+  const mi = String(date.getMinutes()).padStart(2, "0");
+  const s = String(date.getSeconds()).padStart(2, "0");
+  return `${y}-${mo}-${d} ${h}:${mi}:${s}`;
 }
 
 /**
@@ -130,6 +157,7 @@ async function testCloudConnection() {
         "x-api-key": API_KEY,
         Accept: "application/json",
       },
+      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -437,7 +465,7 @@ function filterRecentLogs(rawLogs) {
     if (recordDate >= cutoffDate) {
       filtered.push({
         pin,
-        timestamp: rawTime,
+        timestamp: formatWallClockTimestamp(recordDate),
         verifyType: item.verifyType || 1,
       });
     }
@@ -447,7 +475,7 @@ function filterRecentLogs(rawLogs) {
 }
 
 /**
- * Kirimkan data log kehadiran ke Cloud API E-Presensi
+ * Kirimkan data log kehadiran ke Cloud API E-Presensi (dengan chunking aman)
  */
 async function pushLogsToCloud(logs) {
   if (logs.length === 0) {
@@ -455,43 +483,65 @@ async function pushLogsToCloud(logs) {
     return;
   }
 
-  logInfo(`Mengirimkan ${logs.length} data scan ke Cloud E-Presensi...`);
   const targetUrl = `${CLOUD_URL}/api/fingerprint/sync`;
+  let totalInserted = 0;
+  let totalUpdated = 0;
+  let totalIgnored = 0;
+  const unmappedSet = new Set();
 
-  const response = await fetch(targetUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": API_KEY,
-    },
-    body: JSON.stringify({
-      source: "AGENT",
-      logs,
-    }),
-  });
+  const totalChunks = Math.ceil(logs.length / PUSH_CHUNK_SIZE);
+  logInfo(`Mengirimkan ${logs.length} data scan ke Cloud E-Presensi (${totalChunks} batch)...`);
 
-  const resData = await response.json().catch(() => ({}));
+  for (let i = 0; i < logs.length; i += PUSH_CHUNK_SIZE) {
+    const chunk = logs.slice(i, i + PUSH_CHUNK_SIZE);
+    const response = await fetch(targetUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": API_KEY,
+      },
+      body: JSON.stringify({
+        source: "AGENT",
+        logs: chunk,
+      }),
+      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    });
 
-  if (!response.ok || !resData.success) {
-    throw new Error(resData.error || `Server HTTP ${response.status}`);
+    const resData = await response.json().catch(() => ({}));
+
+    if (!response.ok || !resData.success) {
+      throw new Error(resData.error || `Server HTTP ${response.status}`);
+    }
+
+    const result = resData.result || {};
+    totalInserted += result.insertedCount || 0;
+    totalUpdated += result.updatedCount || 0;
+    totalIgnored += result.ignoredCount || 0;
+    if (Array.isArray(result.unmappedPins)) {
+      for (const p of result.unmappedPins) unmappedSet.add(p);
+    }
   }
 
-  const result = resData.result || {};
   logSuccess(
-    `Sinkronisasi Selesai! [Baru: ${result.insertedCount || 0}, Diperbarui: ${result.updatedCount || 0}, Dilewati: ${result.ignoredCount || 0}]`
+    `Sinkronisasi Selesai! [Baru: ${totalInserted}, Diperbarui: ${totalUpdated}, Dilewati: ${totalIgnored}]`
   );
 
-  if (result.unmappedPins && result.unmappedPins.length > 0) {
+  if (unmappedSet.size > 0) {
     logWarn(
-      `Perhatian: Ada PIN di mesin yang belum dipetakan ke guru: [${result.unmappedPins.join(", ")}]. Silakan atur di menu web admin.`
+      `Perhatian: Ada PIN di mesin yang belum dipetakan ke guru: [${Array.from(unmappedSet).join(", ")}]. Silakan atur di menu web admin.`
     );
   }
 }
 
 /**
- * Siklus satu kali sinkronisasi log
+ * Siklus satu kali sinkronisasi log (dilindungi mutex agar tidak menabrak koneksi TCP ZKTeco)
  */
 async function runSyncCycle() {
+  if (isSyncing) {
+    logWarn("Siklus sinkronisasi sebelumnya masih berjalan. Melewati interval ini...");
+    return;
+  }
+  isSyncing = true;
   console.log("\n------------------------------------------------------------------");
   logInfo(`Memulai siklus sinkronisasi log kehadiran mesin...`);
 
@@ -503,6 +553,8 @@ async function runSyncCycle() {
   } catch (err) {
     logError(`Siklus sinkronisasi gagal: ${err.message}`);
     logInfo(`Agent akan mencoba lagi pada jadwal berikutnya (${INTERVAL_MIN} menit lagi).`);
+  } finally {
+    isSyncing = false;
   }
 }
 

@@ -6,9 +6,13 @@
     "dev": "next dev",
     "build": "prisma generate && next build",
     "start": "next start",
+    "start:cpanel": "node server.js",
+    "pack:cpanel": "powershell -ExecutionPolicy Bypass -File scripts/prepare-cpanel-deploy.ps1",
+    "deploy": "powershell -ExecutionPolicy Bypass -File scripts/prepare-cpanel-deploy.ps1",
     "lint": "eslint",
     "generate:ebook": "node scripts/generate-ebook-f4.js",
-    "postinstall": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "postinstall": "node -e \"if (require('fs').existsSync('prisma/schema.prisma')) require('child_process').execSync('prisma generate', { stdio: 'inherit' })\""
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -56,6 +60,6 @@
     "typescript": "^5"
   },
   "prisma": {
-    "seed": "tsx prisma/seed.ts"
+    "seed": "node prisma/seed.js"
   }
 }

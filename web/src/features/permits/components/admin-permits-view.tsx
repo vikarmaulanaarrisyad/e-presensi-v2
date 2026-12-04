@@ -345,20 +345,22 @@ export function AdminPermitsView({ initialData }: AdminPermitsViewProps) {
                 const isRejected = permit.status === "REJECTED";
                 const isProcessing = actionLoadingId === permit.id;
 
+                const startIso = new Date(permit.startDate).toISOString().slice(0, 10);
+                const endIso = new Date(permit.endDate).toISOString().slice(0, 10);
                 const startFormatted = new Date(permit.startDate).toLocaleDateString("id-ID", {
+                  timeZone: "UTC",
                   day: "numeric",
                   month: "short",
                   year: "numeric",
                 });
                 const endFormatted = new Date(permit.endDate).toLocaleDateString("id-ID", {
+                  timeZone: "UTC",
                   day: "numeric",
                   month: "short",
                   year: "numeric",
                 });
                 const dateRangeStr =
-                  permit.startDate === permit.endDate
-                    ? startFormatted
-                    : `${startFormatted} s/d ${endFormatted}`;
+                  startIso === endIso ? startFormatted : `${startFormatted} s/d ${endFormatted}`;
 
                 return (
                   <tr key={permit.id} className="hover:bg-muted/30 transition-colors">

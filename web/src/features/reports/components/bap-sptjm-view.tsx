@@ -68,10 +68,10 @@ export function BapSptjmView({ madrasahId }: BapSptjmViewProps) {
   const [nomorSptjm, setNomorSptjm] = useState<string>("");
   const [nomorBap, setNomorBap] = useState<string>("");
   const [tanggalSurat, setTanggalSurat] = useState<string>("");
-  const [kotaMadrasah, setKotaMadrasah] = useState<string>("Wonosobo");
+  const [kotaMadrasah, setKotaMadrasah] = useState<string>("");
   const [namaKamad, setNamaKamad] = useState<string>("");
   const [nipKamad, setNipKamad] = useState<string>("");
-  const [pangkatKamad, setPangkatKamad] = useState<string>("Pembina Tk. I / IV.b");
+  const [pangkatKamad, setPangkatKamad] = useState<string>("");
   const [namaPengawas, setNamaPengawas] = useState<string>("");
   const [nipPengawas, setNipPengawas] = useState<string>("");
 
@@ -97,12 +97,20 @@ export function BapSptjmView({ madrasahId }: BapSptjmViewProps) {
           `${res.data.period.endDateStr.split("/")[0]} ${res.data.period.monthName} ${selectedYear}`
         );
 
+        if (res.data.madrasah.address) {
+          const addrParts = res.data.madrasah.address.split(",").map((s: string) => s.trim()).filter(Boolean);
+          const inferredCity = addrParts[addrParts.length - 1] || "";
+          setKotaMadrasah((prev) => (prev ? prev : inferredCity || "Madrasah"));
+        } else {
+          setKotaMadrasah((prev) => (prev ? prev : "Madrasah"));
+        }
+
         if (res.data.headmaster) {
           setNamaKamad((prev) => (prev ? prev : res.data.headmaster?.name || ""));
           setNipKamad((prev) => (prev ? prev : res.data.headmaster?.nip || ""));
-          if (res.data.headmaster.pangkatGol) {
-            setPangkatKamad((prev) => (prev ? prev : res.data.headmaster?.pangkatGol || ""));
-          }
+          setPangkatKamad((prev) =>
+            prev ? prev : res.data.headmaster?.pangkatGol || "Pembina Tk. I / IV.b"
+          );
         }
       } else {
         swalError("Gagal Memuat Data", res?.error || "Terjadi kesalahan.");
@@ -555,8 +563,8 @@ export function BapSptjmView({ madrasahId }: BapSptjmViewProps) {
               </p>
               <p className="text-[11px] text-slate-600 font-sans">
                 {data.madrasah.address || "Alamat Madrasah"}
-                {data.madrasah.phone ? ` &bull; Telp: ${data.madrasah.phone}` : ""}
-                {data.madrasah.email ? ` &bull; Email: ${data.madrasah.email}` : ""}
+                {data.madrasah.phone ? ` • Telp: ${data.madrasah.phone}` : ""}
+                {data.madrasah.email ? ` • Email: ${data.madrasah.email}` : ""}
               </p>
             </div>
 

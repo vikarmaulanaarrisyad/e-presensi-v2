@@ -27,14 +27,21 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         }
 
         const identifier = parsed.data.email.trim();
-        const baseWhere: any = {
-          OR: [
-            { email: { equals: identifier, mode: "insensitive" } },
+        const isPlaceholder = /^[-0\s]+$/.test(identifier);
+        const orFilters: Record<string, unknown>[] = [
+          { email: { equals: identifier, mode: "insensitive" } },
+        ];
+        if (!isPlaceholder) {
+          orFilters.push(
             { nip: identifier },
             { nuptk: identifier },
             { pegId: identifier },
-            { nik: identifier },
-          ],
+            { nik: identifier }
+          );
+        }
+
+        const baseWhere: Record<string, unknown> = {
+          OR: orFilters,
           isActive: true,
         };
 
@@ -42,10 +49,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           baseWhere.madrasahId = parsed.data.madrasahId.trim();
         }
 
-        // Multi-tenant scoped candidate resolution
+        // Multi-tenant scoped candidate resolution (capped to prevent bcrypt amplification)
         const candidateUsers = await prisma.user.findMany({
           where: baseWhere,
           include: { madrasah: true },
+          take: 5,
         });
 
         if (!candidateUsers || candidateUsers.length === 0) {
@@ -129,11 +137,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
     async redirect({ url, baseUrl }) {
       if (url.startsWith("/")) {
-        const resolvedBase = process.env.VERCEL_URL
-          ? `https://${process.env.VERCEL_URL}`
-          : process.env.NEXTAUTH_URL && !process.env.NEXTAUTH_URL.includes("localhost")
-          ? process.env.NEXTAUTH_URL
-          : baseUrl;
+        const resolvedBase = (
+          process.env.VERCEL_URL
+            ? `https://${process.env.VERCEL_URL}`
+            : process.env.NEXTAUTH_URL && !process.env.NEXTAUTH_URL.includes("localhost")
+            ? process.env.NEXTAUTH_URL
+            : baseUrl
+        ).replace(/\/$/, "");
         return `${resolvedBase}${url}`;
       }
       try {

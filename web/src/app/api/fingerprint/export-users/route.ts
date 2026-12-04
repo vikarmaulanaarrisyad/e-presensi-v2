@@ -9,37 +9,37 @@ export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");
     const headerKey = request.headers.get("x-api-key");
-    const url = new URL(request.url);
-    const queryKey = url.searchParams.get("apiKey");
 
-    let apiKey = headerKey;
+    let apiKey = headerKey?.trim() || null;
     if (!apiKey && authHeader?.startsWith("Bearer ")) {
       apiKey = authHeader.replace("Bearer ", "").trim();
-    }
-    if (!apiKey && queryKey) {
-      apiKey = queryKey.trim();
     }
 
     let targetMadrasahId: string | null = null;
 
     if (apiKey) {
       const madrasah = await getMadrasahByApiKey(apiKey);
-      if (madrasah) {
-        targetMadrasahId = madrasah.id;
+      if (!madrasah) {
+        return NextResponse.json({ error: "API Key tidak valid." }, { status: 403 });
       }
-    }
-
-    if (!targetMadrasahId) {
+      targetMadrasahId = madrasah.id;
+    } else {
       const session = await auth();
       const role = session?.user?.role;
       if (session?.user) {
         if (role !== "ADMIN_MADRASAH" && role !== "SUPERADMIN") {
           return NextResponse.json(
-            { error: "Akses ditolak: Hanya Administrator Madrasah yang dapat mengunduh data mesin fingerprint." },
+            {
+              error:
+                "Akses ditolak: Hanya Administrator Madrasah yang dapat mengunduh data mesin fingerprint.",
+            },
             { status: 403 }
           );
         }
-        if (session.user.madrasahId) {
+        if (role === "SUPERADMIN") {
+          const queryMadrasahId = request.nextUrl.searchParams.get("madrasahId")?.trim();
+          targetMadrasahId = queryMadrasahId || session.user.madrasahId || null;
+        } else if (session.user.madrasahId) {
           targetMadrasahId = session.user.madrasahId;
         }
       }
@@ -62,10 +62,10 @@ export async function GET(request: NextRequest) {
         "Cache-Control": "no-store",
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("API Export Users Error:", error);
     return NextResponse.json(
-      { error: error?.message || "Internal server error" },
+      { error: error instanceof Error ? error.message : "Internal server error" },
       { status: 500 }
     );
   }

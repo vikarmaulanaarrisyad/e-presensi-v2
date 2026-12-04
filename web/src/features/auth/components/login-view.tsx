@@ -49,6 +49,7 @@ export function LoginView() {
       const now = new Date();
       setCurrentTime(
         now.toLocaleTimeString("id-ID", {
+          timeZone: "Asia/Jakarta",
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit",
@@ -57,6 +58,7 @@ export function LoginView() {
       );
       setCurrentDate(
         now.toLocaleDateString("id-ID", {
+          timeZone: "Asia/Jakarta",
           weekday: "long",
           year: "numeric",
           month: "long",
@@ -232,7 +234,7 @@ export function LoginView() {
         <div className="relative z-10 pt-6 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 text-xs text-emerald-200/80">
           <div className="flex items-center gap-2">
             <ShieldCheck className="size-4 text-[#E5C158]" />
-            <span>Enkripsi Database PostgreSQL Supabase &bull; Data Isolation</span>
+            <span>Enkripsi Database PostgreSQL &bull; Isolasi Multi-Tenant</span>
           </div>
           <div className="flex items-center gap-2">
             <CheckCircle2 className="size-4 text-emerald-400" />
@@ -287,19 +289,19 @@ export function LoginView() {
               </div>
               <div>
                 <span className="text-xs font-bold text-emerald-950 dark:text-emerald-300 block">
-                  Aplikasi Mobile Guru (Flutter Experience)
+                  Portal Mobile Guru (Web PWA)
                 </span>
                 <span className="text-[11px] text-muted-foreground block">
                   Presensi selfie kamera & radar geofence langsung di perangkat mobile
                 </span>
               </div>
             </div>
-            <a
+            <Link
               href="/guru/login"
               className="text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 px-3 py-1.5 rounded-xl shadow transition-colors shrink-0"
             >
               Buka Mobile →
-            </a>
+            </Link>
           </div>
 
           {/* Error Message Box */}
@@ -460,7 +462,7 @@ export function LoginView() {
             <div className="flex-1 flex flex-col gap-0.5">
               <span className="font-bold">Khusus Guru / Tenaga Pendidik:</span>
               <p className="text-muted-foreground leading-relaxed text-[11px]">
-                Presensi harian dan rekam kehadiran menggunakan aplikasi mobile <strong>Flutter E-Presensi</strong> dengan kamera selfie dan validasi GPS.
+                Presensi harian dan rekam kehadiran dilakukan melalui <strong>Portal Mobile E-Presensi</strong> dengan kamera selfie live dan validasi GPS.
               </p>
             </div>
           </div>
@@ -472,10 +474,20 @@ export function LoginView() {
             &copy; 2026 E-Presensi GTK &bull; Created by Developer{" "}
             <strong className="font-semibold text-foreground">Vikar Maulana Arrisyad, A.Md.T</strong>
           </span>
-          <div className="flex items-center gap-1 hover:text-foreground cursor-pointer transition-colors" onClick={() => alert("Bantuan teknis: silakan hubungi administrator sekolah")}>
+          <button
+            type="button"
+            className="flex items-center gap-1 hover:text-foreground cursor-pointer transition-colors"
+            onClick={() =>
+              swalSuccess(
+                "Pusat Bantuan Teknis",
+                "Jika mengalami kendala masuk akun atau teknis sistem, silakan hubungi Operator Madrasah / Administrator Sekolah Anda.",
+                4000
+              )
+            }
+          >
             <HelpCircle className="size-3.5" />
             <span>Pusat Bantuan</span>
-          </div>
+          </button>
         </div>
       </div>
 

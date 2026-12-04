@@ -37,6 +37,7 @@ export default async function TeachersPage() {
       email: t.email,
       phone: t.phone,
       avatarUrl: t.avatarUrl,
+      fingerprintPin: t.fingerprintPin ?? null,
       isActive: t.isActive,
       positionId: t.positionId,
       position: t.position,

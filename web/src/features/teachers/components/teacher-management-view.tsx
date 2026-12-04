@@ -77,6 +77,7 @@ export interface TeacherItem {
   jenisGtk?: string | null;
   phone: string | null;
   avatarUrl: string | null;
+  fingerprintPin?: string | null;
   isActive: boolean;
   positionId?: string | null;
   position?: {
@@ -195,6 +196,7 @@ export function TeacherManagementView({ initialData }: TeacherManagementViewProp
       statusKepegawaian: teacher.statusKepegawaian,
       jenisGtk: teacher.jenisGtk,
       phone: teacher.phone,
+      fingerprintPin: teacher.fingerprintPin ?? null,
       isActive: teacher.isActive,
       positionId: teacher.positionId,
     });
@@ -216,7 +218,7 @@ export function TeacherManagementView({ initialData }: TeacherManagementViewProp
       `${actionLabel} Guru?`,
       `Apakah Anda yakin ingin ${actionLabel.toLowerCase()} akses presensi untuk ${formatTeacherName(teacher.name, teacher.gelarDepan, teacher.gelarBelakang)}?`,
       newStatus ? "Aktifkan" : "Nonaktifkan",
-      newStatus ? "question" : "warning"
+      "Batal"
     );
 
     if (!confirmed) return;
@@ -299,7 +301,7 @@ export function TeacherManagementView({ initialData }: TeacherManagementViewProp
       "Hapus Data Guru?",
       `Perhatian: Menghapus ${fullName} akan menghapus riwayat presensi yang terkait secara permanen!`,
       "Ya, Hapus Permanen",
-      "error"
+      "Batal"
     );
 
     if (!confirmed) return;
@@ -764,7 +766,7 @@ export function TeacherManagementView({ initialData }: TeacherManagementViewProp
                           </div>
                           {teacher.phone ? (
                             <a
-                              href={`https://wa.me/${teacher.phone.replace(/[^0-9]/g, "")}`}
+                              href={`https://wa.me/${teacher.phone.replace(/[^0-9]/g, "").replace(/^0/, "62")}`}
                               target="_blank"
                               rel="noreferrer"
                               className="flex items-center gap-1 text-[11px] text-emerald-600 hover:text-emerald-700 hover:underline font-mono"
@@ -890,7 +892,7 @@ export function TeacherManagementView({ initialData }: TeacherManagementViewProp
       {/* DETAIL MODAL GTK EMIS 4.0 */}
       {teacherDetail && (
         <div 
-          className="fixed inset-0 z-50 bg-transparent flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
           onClick={() => setTeacherDetail(null)}
         >
           <div 

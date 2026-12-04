@@ -251,7 +251,7 @@ export function RegisterSchoolView() {
             </div>
             <div>
               <span className="font-extrabold text-base tracking-tight text-white block">
-                SIAP-PRESENSI
+                E-PRESENSI GTK
               </span>
               <span className="text-[11px] text-emerald-200/80 block">
                 Sistem Presensi Satuan Pendidikan
@@ -293,7 +293,7 @@ export function RegisterSchoolView() {
               </div>
             </div>
 
-            <div className="h-4 border-l-2 border-dashed border-white/20 ml-4 my--1" />
+            <div className="h-4 border-l-2 border-dashed border-white/20 ml-4 -my-1" />
 
             <div className="flex items-center gap-3">
               <div className={`size-8 rounded-xl flex items-center justify-center text-xs font-bold transition-all ${
@@ -307,7 +307,7 @@ export function RegisterSchoolView() {
               </div>
             </div>
 
-            <div className="h-4 border-l-2 border-dashed border-white/20 ml-4 my--1" />
+            <div className="h-4 border-l-2 border-dashed border-white/20 ml-4 -my-1" />
 
             <div className="flex items-center gap-3">
               <div className={`size-8 rounded-xl flex items-center justify-center text-xs font-bold transition-all ${
@@ -337,7 +337,7 @@ export function RegisterSchoolView() {
 
         {/* Footer */}
         <div className="relative z-10 pt-4 border-t border-white/15 flex items-center justify-between text-[11px] text-emerald-200/70">
-          <span>&copy; 2026 E-Presensi Kemenag</span>
+          <span>&copy; 2026 E-Presensi GTK</span>
           <div className="flex items-center gap-1.5 text-white/80">
             <ShieldCheck className="size-3.5 text-[#E5C158]" />
             <span>Enkripsi Database Aman</span>
@@ -357,7 +357,7 @@ export function RegisterSchoolView() {
             </div>
             <div>
               <span className="font-extrabold text-sm text-foreground block">
-                SIAP-PRESENSI
+                E-PRESENSI GTK
               </span>
               <span className="text-[10px] text-muted-foreground block">
                 Registrasi Sekolah Baru
@@ -899,18 +899,24 @@ export function RegisterSchoolView() {
 
         {/* Footer */}
         <div className="pt-4 border-t border-border/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="hidden">&copy; 2026 Kementerian Agama RI</span>
           <span>
             Created by Developer{" "}
             <strong className="font-semibold text-foreground">Vikar Maulana Arrisyad, A.Md.T</strong>
           </span>
-          <div
+          <button
+            type="button"
             className="flex items-center gap-1 hover:text-foreground cursor-pointer transition-colors"
-            onClick={() => alert("Bantuan pendaftaran sekolah: hubungi administrator sistem")}
+            onClick={() =>
+              swalSuccess(
+                "Bantuan Pendaftaran Sekolah",
+                "Jika mengalami kendala saat registrasi madrasah baru, silakan hubungi Administrator Sistem E-Presensi GTK.",
+                4000
+              )
+            }
           >
             <HelpCircle className="size-3.5" />
             <span>Bantuan Pendaftaran</span>
-          </div>
+          </button>
         </div>
       </div>
     </div>

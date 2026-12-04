@@ -21,6 +21,7 @@ interface StatsProps {
   radiusMeters?: number;
   latitude?: number;
   longitude?: number;
+  lateThreshold?: string;
 }
 
 export function AttendanceStatsCards({
@@ -34,6 +35,7 @@ export function AttendanceStatsCards({
   radiusMeters = 50,
   latitude = -6.2615,
   longitude = 106.8106,
+  lateThreshold = "07:15",
 }: StatsProps) {
   const statsList = [
     {
@@ -50,7 +52,7 @@ export function AttendanceStatsCards({
     {
       title: "Hadir Tepat Waktu",
       value: presentCount,
-      subtitle: "Sebelum jam 07:15 WIB",
+      subtitle: `Sebelum jam ${lateThreshold} WIB`,
       icon: UserCheck,
       badge: `${totalTeachers > 0 ? Math.round((presentCount / totalTeachers) * 100) : 0}%`,
       badgeVariant: "success" as const,
@@ -61,7 +63,7 @@ export function AttendanceStatsCards({
     {
       title: "Terlambat",
       value: lateCount,
-      subtitle: "Setelah jam 07:15 WIB",
+      subtitle: `Setelah jam ${lateThreshold} WIB`,
       icon: Clock,
       badge: "Perlu Evaluasi",
       badgeVariant: "warning" as const,

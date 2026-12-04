@@ -70,6 +70,7 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
   const [currentLat, setCurrentLat] = useState<number | null>(null);
   const [currentLng, setCurrentLng] = useState<number | null>(null);
   const [distanceMeters, setDistanceMeters] = useState<number | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [isGpsLoading, setIsGpsLoading] = useState<boolean>(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
@@ -124,6 +125,7 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
         setIsGpsLoading(false);
         setCurrentLat(lat);
         setCurrentLng(lng);
+        setGpsAccuracy(typeof pos.coords.accuracy === "number" ? Math.round(pos.coords.accuracy) : null);
         setDistanceMeters(
           calculateDistanceMeters(lat, lng, settings.latitude, settings.longitude)
         );
@@ -134,6 +136,7 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
         setCurrentLat(null);
         setCurrentLng(null);
         setDistanceMeters(null);
+        setGpsAccuracy(null);
         if (err.code === 1) {
           setGpsError(
             "Izin lokasi GPS ditolak. Aktifkan izin lokasi browser/HP lalu tekan tombol Perbarui GPS."
@@ -161,12 +164,23 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
 
   const hasValidGps = currentLat !== null && currentLng !== null && distanceMeters !== null;
   const isInsideRadius = hasValidGps && distanceMeters <= settings.radiusMeters + 15;
+  const isOnApprovedLeave =
+    todayLog?.status === "PERMIT" ||
+    todayLog?.status === "SICK" ||
+    todayLog?.status === "DUTY";
+  const leaveLabel =
+    todayLog?.status === "DUTY"
+      ? "Dinas Luar"
+      : todayLog?.status === "SICK"
+      ? "Sakit"
+      : "Izin Resmi";
   const hasCheckedIn = !!todayLog?.checkInTime;
   const hasCheckedOut = !!todayLog?.checkOutTime;
 
   const isOffDay = Boolean(holiday) || Boolean(isWeekend);
   const dayBadgeLabel = holiday ? "Hari Libur" : isWeekend ? "Akhir Pekan" : "Hari Kerja";
-  const disciplineRate = monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0);
+  const hasMonthlyLogs = (monthlyStats?.totalMonth ?? 0) > 0;
+  const disciplineRate = monthlyStats?.disciplineRate ?? 0;
 
   const handleSubmitDirect = async (type: "CHECK_IN" | "CHECK_OUT") => {
     if (!hasValidGps || currentLat === null || currentLng === null || distanceMeters === null) {
@@ -210,6 +224,14 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
   };
 
   const handleStartAttendance = async (type: "CHECK_IN" | "CHECK_OUT") => {
+    if (isOnApprovedLeave) {
+      swalError(
+        `Status ${leaveLabel}`,
+        `Hari ini Anda sudah tercatat berstatus ${leaveLabel} sehingga tidak perlu melakukan presensi masuk/pulang.`
+      );
+      return;
+    }
+
     if (!hasValidGps || distanceMeters === null) {
       swalError(
         "GPS Belum Aktif",
@@ -254,13 +276,13 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
     setIsCameraOpen(true);
   };
 
-  const handleSubmitAttendance = async (photoBase64: string, notes?: string) => {
+  const handleSubmitAttendance = async (photoBase64: string, notes?: string): Promise<boolean> => {
     if (!hasValidGps || currentLat === null || currentLng === null || distanceMeters === null) {
       swalError(
         "Lokasi GPS Tidak Valid",
         "Koordinat GPS tidak tersedia. Muat ulang GPS dan coba kembali."
       );
-      return;
+      return false;
     }
     swalLoading(
       "Merekam Presensi...",
@@ -279,7 +301,7 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
       swalClose();
       if (res?.error) {
         swalError("Gagal Presensi", res.error);
-        return;
+        return false;
       }
       swalSuccess(
         cameraType === "CHECK_IN" ? "Presensi Masuk Berhasil!" : "Presensi Pulang Berhasil!",
@@ -287,12 +309,14 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
         2200
       );
       onRefresh();
+      return true;
     } catch (err: unknown) {
       swalClose();
       swalError(
         "Kesalahan Sistem",
         err instanceof Error ? err.message : "Gagal menghubungkan ke server."
       );
+      return false;
     }
   };
 
@@ -363,7 +387,9 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border backdrop-blur-xs ${
-                  hasCheckedOut
+                  isOnApprovedLeave
+                    ? "bg-sky-400/20 border-sky-300/40 text-sky-50"
+                    : hasCheckedOut
                     ? "bg-emerald-400/20 border-emerald-300/40 text-emerald-50"
                     : hasCheckedIn
                     ? "bg-teal-400/20 border-teal-300/40 text-teal-50"
@@ -372,14 +398,18 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
               >
                 <span
                   className={`size-2 rounded-full ${
-                    hasCheckedOut
+                    isOnApprovedLeave
+                      ? "bg-sky-300"
+                      : hasCheckedOut
                       ? "bg-emerald-300"
                       : hasCheckedIn
                       ? "bg-teal-300 animate-pulse"
                       : "bg-amber-300 animate-pulse"
                   }`}
                 />
-                {hasCheckedOut
+                {isOnApprovedLeave
+                  ? leaveLabel
+                  : hasCheckedOut
                   ? "Presensi Lengkap"
                   : hasCheckedIn
                   ? "Sudah Absen Masuk"
@@ -469,7 +499,9 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
                 </div>
                 <p className="text-[11px] text-emerald-100/75 truncate">
                   {hasValidGps && distanceMeters !== null
-                    ? `${distanceMeters.toFixed(0)}m dari titik presensi (Batas ${settings.radiusMeters}m)`
+                    ? `${distanceMeters.toFixed(0)}m dari titik presensi (Batas ${settings.radiusMeters}m)${
+                        gpsAccuracy !== null ? ` • Akurasi ±${gpsAccuracy}m` : ""
+                      }`
                     : `Radius aktif ${settings.radiusMeters} meter`}
                 </p>
               </div>
@@ -497,6 +529,24 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
         <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200/90 text-amber-900 text-xs flex items-start gap-2.5 shadow-2xs">
           <Info className="size-4 text-amber-600 shrink-0 mt-0.5" />
           <span className="leading-relaxed font-medium">{gpsError}</span>
+        </div>
+      )}
+
+      {/* Approved Permit / Sick / Duty Status Banner */}
+      {isOnApprovedLeave && (
+        <div className="rounded-2xl bg-sky-50 border border-sky-200/90 p-4 flex items-start gap-3 text-sky-950 shadow-2xs">
+          <div className="size-10 rounded-xl bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0 text-sky-700">
+            <FileText className="size-5" />
+          </div>
+          <div className="min-w-0">
+            <h4 className="text-[13px] font-extrabold leading-tight">
+              Status Hari Ini: {leaveLabel}
+            </h4>
+            <p className="text-xs text-sky-800/90 mt-0.5 leading-relaxed">
+              {todayLog?.notes ||
+                `Anda tercatat ${leaveLabel} untuk hari ini. Tombol presensi masuk dan pulang dinonaktifkan otomatis agar data resmi tidak tertimpa.`}
+            </p>
+          </div>
         </div>
       )}
 
@@ -559,22 +609,28 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
               <button
                 id="btn-presensi-masuk"
                 type="button"
-                onClick={() => !hasCheckedIn && handleStartAttendance("CHECK_IN")}
-                disabled={hasCheckedIn}
+                onClick={() => !hasCheckedIn && !isOnApprovedLeave && handleStartAttendance("CHECK_IN")}
+                disabled={hasCheckedIn || isOnApprovedLeave}
                 className={`relative group overflow-hidden flex flex-col items-center justify-center gap-2 p-4 sm:p-5 rounded-2xl transition-all duration-200 ${
-                  hasCheckedIn
+                  isOnApprovedLeave
+                    ? "bg-slate-100 text-slate-400 border border-slate-200/80 cursor-not-allowed"
+                    : hasCheckedIn
                     ? "bg-emerald-50/80 text-emerald-950 border border-emerald-200 cursor-default"
                     : "bg-gradient-to-br from-[#065f46] to-[#047857] hover:from-[#064e3b] hover:to-[#065f46] text-white shadow-lg shadow-emerald-900/20 hover:shadow-emerald-900/30 active:scale-[0.98] cursor-pointer"
                 }`}
               >
                 <div
                   className={`size-12 rounded-2xl flex items-center justify-center transition-transform group-hover:scale-105 ${
-                    hasCheckedIn
+                    isOnApprovedLeave
+                      ? "bg-slate-200/80 text-slate-400"
+                      : hasCheckedIn
                       ? "bg-emerald-100 text-emerald-700"
                       : "bg-white/15 ring-1 ring-white/25 text-white"
                   }`}
                 >
-                  {hasCheckedIn ? (
+                  {isOnApprovedLeave ? (
+                    <Lock className="size-5" />
+                  ) : hasCheckedIn ? (
                     <CheckCircle2 className="size-6" />
                   ) : settings.requireSelfie ? (
                     <Camera className="size-6" />
@@ -584,9 +640,13 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
                 </div>
                 <div className="text-center">
                   <span className="text-sm font-extrabold block leading-tight">
-                    {hasCheckedIn ? "Sudah Masuk" : "Presensi Masuk"}
+                    {isOnApprovedLeave ? leaveLabel : hasCheckedIn ? "Sudah Masuk" : "Presensi Masuk"}
                   </span>
-                  {hasCheckedIn && todayLog?.checkInTime ? (
+                  {isOnApprovedLeave ? (
+                    <span className="text-[11px] text-slate-400 mt-1 block">
+                      Presensi dikunci
+                    </span>
+                  ) : hasCheckedIn && todayLog?.checkInTime ? (
                     <span className="text-xs text-emerald-700 font-mono font-bold mt-1 block">
                       {formatWibShort(todayLog.checkInTime)} WIB
                     </span>
@@ -602,9 +662,12 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
               <button
                 type="button"
                 onClick={() =>
-                  hasCheckedIn && !hasCheckedOut && handleStartAttendance("CHECK_OUT")
+                  hasCheckedIn &&
+                  !hasCheckedOut &&
+                  !isOnApprovedLeave &&
+                  handleStartAttendance("CHECK_OUT")
                 }
-                disabled={!hasCheckedIn || hasCheckedOut}
+                disabled={!hasCheckedIn || hasCheckedOut || isOnApprovedLeave}
                 className={`relative group overflow-hidden flex flex-col items-center justify-center gap-2 p-4 sm:p-5 rounded-2xl transition-all duration-200 ${
                   hasCheckedOut
                     ? "bg-emerald-50/80 text-emerald-950 border border-emerald-200 cursor-default"
@@ -873,7 +936,13 @@ export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeV
                         Disiplin Kehadiran
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                        {disciplineRate >= 85 ? "Sangat Baik" : "Perlu Ditingkatkan"}
+                        {!hasMonthlyLogs
+                          ? "Belum Ada Data"
+                          : disciplineRate >= 85
+                          ? "Sangat Baik"
+                          : disciplineRate >= 65
+                          ? "Cukup Baik"
+                          : "Perlu Ditingkatkan"}
                       </span>
                     </div>
                     <span className="text-[11px] text-slate-500 block mt-0.5">

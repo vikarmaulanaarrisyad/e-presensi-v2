@@ -84,25 +84,3 @@ export async function requireMadrasahAdmin(
 
   return { user, madrasahId: user.madrasahId };
 }
-
-/**
- * Resolves the authenticated user ID for attendance recording.
- * Strictly prevents proxy attendance: Regular teachers CANNOT submit attendance on behalf of another user.
- */
-export async function getEffectiveAttendanceUserId(
-  requestedUserId?: string
-): Promise<{ user: AuthenticatedUser; effectiveUserId: string }> {
-  const user = await requireAuth();
-
-  // If user is a teacher, they can ONLY record attendance for themselves
-  if (user.role === "TEACHER") {
-    return { user, effectiveUserId: user.id };
-  }
-
-  // If user is an Admin / Superadmin, they can specify a teacherId for manual input
-  if (requestedUserId && requestedUserId.trim().length > 0) {
-    return { user, effectiveUserId: requestedUserId.trim() };
-  }
-
-  return { user, effectiveUserId: user.id };
-}

@@ -39,6 +39,7 @@ export default async function AdminDashboardPage() {
         radiusMeters={settings?.radiusMeters || 50}
         latitude={settings?.latitude || -6.2615}
         longitude={settings?.longitude || 106.8106}
+        lateThreshold={settings?.lateThreshold || "07:15"}
       />
 
       {/* 2. Visual Charts & Informative Widgets (Weekly Trend, Donut Composition, Geofence Radar, Timeline) */}

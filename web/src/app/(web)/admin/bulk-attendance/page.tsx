@@ -6,7 +6,7 @@ import { getWibDateParts } from "@/lib/date-utils";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Presensi Massal Guru | E-Presensi Kemenag",
+  title: "Presensi Massal Guru | E-Presensi GTK",
   description: "Fitur presensi massal dan pencatatan kehadiran guru secara kolektif untuk admin madrasah.",
 };
 

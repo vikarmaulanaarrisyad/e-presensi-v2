@@ -98,6 +98,12 @@ export async function updateFingerprintNetworkConfig(
       fingerprintIp: ip.trim(),
       fingerprintPort: port || 4370,
     },
+    select: {
+      id: true,
+      fingerprintIp: true,
+      fingerprintPort: true,
+      fingerprintLastSync: true,
+    },
   });
 }
 
@@ -175,6 +181,11 @@ export async function updateTeacherFingerprintPin(
   return await prisma.user.update({
     where: { id: teacherId },
     data: { fingerprintPin: cleanedPin },
+    select: {
+      id: true,
+      name: true,
+      fingerprintPin: true,
+    },
   });
 }
 
@@ -418,13 +429,14 @@ export async function processFingerprintAttendanceBatch(
     const lateThreshold = specificSchedule?.lateThreshold || defaultLateThreshold;
     void defaultWorkEndTime;
 
-    // Helper format HH:mm dalam WIB
-    const toHhMm = (date: Date) => {
+    // Helper hitung total menit dalam WIB untuk perbandingan numerik (menghindari bug "7:15" vs "08:00")
+    const toWibMinutes = (date: Date) => {
       const local = new Date(date.getTime() + 7 * 60 * 60 * 1000);
-      const h = String(local.getUTCHours()).padStart(2, "0");
-      const m = String(local.getUTCMinutes()).padStart(2, "0");
-      return `${h}:${m}`;
+      return local.getUTCHours() * 60 + local.getUTCMinutes();
     };
+    const [threshH, threshM] = lateThreshold.split(":").map(Number);
+    const lateThresholdMinutes =
+      !isNaN(threshH) && !isNaN(threshM) ? threshH * 60 + threshM : 7 * 60 + 15;
 
     // Ambil log yang sudah ada di database untuk user dan tanggal ini
     const existingLog = await prisma.attendanceLog.findUnique({
@@ -440,13 +452,9 @@ export async function processFingerprintAttendanceBatch(
       // ==========================================
       // KASUS 1: BELUM ADA LOG PRESENSI HARI INI
       // ==========================================
-      const earliestHhMm = toHhMm(earliestScan);
-      
-      // Tentukan status Masuk
-      const isLate = earliestHhMm > lateThreshold;
+      const isLate = toWibMinutes(earliestScan) > lateThresholdMinutes;
       const calculatedStatus = isLate ? "LATE" : "PRESENT";
 
-      // Cek apakah scan paling akhir cukup jauh (minimal beda 15 menit) untuk dijadikan Check-Out
       const diffMinutes = (latestScan.getTime() - earliestScan.getTime()) / (1000 * 60);
       const hasValidCheckOut = diffMinutes >= 15;
 
@@ -463,29 +471,41 @@ export async function processFingerprintAttendanceBatch(
       });
 
       insertedCount++;
+    } else if (
+      existingLog.status === "PERMIT" ||
+      existingLog.status === "SICK" ||
+      existingLog.status === "DUTY"
+    ) {
+      // Jangan menimpa catatan resmi Izin / Sakit / Dinas Luar dengan tap fingerprint
+      ignoredCount++;
     } else {
       // ==========================================
       // KASUS 2: SUDAH ADA LOG PRESENSI HARI INI
       // ==========================================
-      // Kita perbarui jika scan mesin memberikan waktu check-in yang lebih awal atau check-out yang lebih akhir
       let needsUpdate = false;
-      const updateData: any = {};
+      const updateData: {
+        checkInTime?: Date;
+        checkOutTime?: Date;
+        status?: "PRESENT" | "LATE";
+        notes?: string;
+      } = {};
 
       const currentIn = existingLog.checkInTime ? new Date(existingLog.checkInTime) : null;
       const currentOut = existingLog.checkOutTime ? new Date(existingLog.checkOutTime) : null;
 
-      // 1. Perbarui Check-In jika belum ada, atau jika ada scan mesin yang lebih pagi
       if (!currentIn || earliestScan.getTime() < currentIn.getTime()) {
         updateData.checkInTime = earliestScan;
-        const earliestHhMm = toHhMm(earliestScan);
-        if (existingLog.status === "PRESENT" || existingLog.status === "LATE" || existingLog.status === "ABSENT") {
-          updateData.status = earliestHhMm > lateThreshold ? "LATE" : "PRESENT";
+        if (
+          existingLog.status === "PRESENT" ||
+          existingLog.status === "LATE" ||
+          existingLog.status === "ABSENT"
+        ) {
+          updateData.status =
+            toWibMinutes(earliestScan) > lateThresholdMinutes ? "LATE" : "PRESENT";
         }
         needsUpdate = true;
       }
 
-      // 2. Tentukan Check-Out
-      // Jika latestScan berbeda dari checkIn dan lebih sore dari checkOut yang sudah ada
       const effectiveCheckInTime = updateData.checkInTime || currentIn || earliestScan;
       const diffFromInMinutes = (latestScan.getTime() - effectiveCheckInTime.getTime()) / (1000 * 60);
 
@@ -497,7 +517,6 @@ export async function processFingerprintAttendanceBatch(
       }
 
       if (needsUpdate) {
-        // Tambahkan keterangan jika belum ada
         if (!existingLog.notes || !existingLog.notes.includes("Fingerprint")) {
           updateData.notes = existingLog.notes
             ? `${existingLog.notes} | Disinkronkan Mesin Fingerprint Solution`

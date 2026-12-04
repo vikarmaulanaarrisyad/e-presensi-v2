@@ -107,20 +107,26 @@ export function SingleAttendanceModal({
       const log = teacher.attendanceLog;
       setStatus(log.status);
 
+      const toWibHhMm = (val: string | Date) => {
+        const parts = new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Jakarta",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).formatToParts(new Date(val));
+        const hh = parts.find((p) => p.type === "hour")?.value || "07";
+        const mm = parts.find((p) => p.type === "minute")?.value || "00";
+        return `${hh}:${mm}`;
+      };
+
       if (log.checkInTime) {
-        const d = new Date(log.checkInTime);
-        const hh = d.getHours().toString().padStart(2, "0");
-        const mm = d.getMinutes().toString().padStart(2, "0");
-        setCheckInTime(`${hh}:${mm}`);
+        setCheckInTime(toWibHhMm(log.checkInTime));
       } else {
         setCheckInTime(daySchedule.checkInTime);
       }
 
       if (log.checkOutTime) {
-        const d = new Date(log.checkOutTime);
-        const hh = d.getHours().toString().padStart(2, "0");
-        const mm = d.getMinutes().toString().padStart(2, "0");
-        setCheckOutTime(`${hh}:${mm}`);
+        setCheckOutTime(toWibHhMm(log.checkOutTime));
       } else {
         setCheckOutTime(daySchedule.checkOutTime);
       }
@@ -233,7 +239,7 @@ export function SingleAttendanceModal({
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-transparent overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/55 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div 

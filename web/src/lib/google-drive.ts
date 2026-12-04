@@ -4,7 +4,15 @@ import { prisma } from "@/lib/prisma";
 import { getWibDateParts } from "@/lib/date-utils";
 import crypto from "crypto";
 
-const OAUTH_STATE_SECRET = process.env.NEXTAUTH_SECRET || "epresensi-drive-oauth-hmac-secret-key-2026";
+function getOAuthStateSecret(): string {
+  const secret = process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET;
+  if (!secret || secret.trim().length < 16) {
+    throw new Error(
+      "Konfigurasi keamanan NEXTAUTH_SECRET belum disetel dengan benar (minimal 16 karakter)."
+    );
+  }
+  return secret;
+}
 
 /**
  * Sign OAuth state token using HMAC-SHA256 to prevent CSRF and session tampering
@@ -17,7 +25,7 @@ export function signOAuthState(madrasahId: string, userId: string): string {
   });
   const encodedPayload = Buffer.from(payload).toString("base64url");
   const signature = crypto
-    .createHmac("sha256", OAUTH_STATE_SECRET)
+    .createHmac("sha256", getOAuthStateSecret())
     .update(encodedPayload)
     .digest("base64url");
 
@@ -34,7 +42,7 @@ export function verifyOAuthState(stateString: string): { madrasahId: string; use
     if (!encodedPayload || !signature) return null;
 
     const expectedSignature = crypto
-      .createHmac("sha256", OAUTH_STATE_SECRET)
+      .createHmac("sha256", getOAuthStateSecret())
       .update(encodedPayload)
       .digest("base64url");
 
@@ -262,8 +270,11 @@ export async function uploadAttendancePhotoToDrive({
     // URL thumbnail cepat beresolusi tinggi yang didukung browser/mobile
     // https://lh3.googleusercontent.com/d/FILE_ID adalah format Google CDN paling cepat & stabil
     return `https://lh3.googleusercontent.com/d/${fileId}`;
-  } catch (error: any) {
-    console.error("Gagal mengunggah foto selfie ke Google Drive:", error?.message || error);
+  } catch (error: unknown) {
+    console.error(
+      "Gagal mengunggah foto selfie ke Google Drive:",
+      error instanceof Error ? error.message : error
+    );
     // Jangan gagalkan presensi jika Google Drive error, kembalikan null untuk fallback
     return null;
   }

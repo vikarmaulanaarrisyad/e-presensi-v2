@@ -295,7 +295,7 @@ export function AttendanceSettingsView({
 
     setIsSyncing(true);
     swalLoading(
-      "Sinkronisasi Kalender Kemenag...",
+      "Sinkronisasi Kalender Nasional...",
       "Mengunduh dan mencocokkan hari libur nasional, HAB Kemenag, Hari Santri, Hari Raya & Cuti Bersama..."
     );
 
@@ -367,7 +367,7 @@ export function AttendanceSettingsView({
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
               Pengaturan Kehadiran & Kalender Akademik
             </h1>
-            <Badge variant="default">Jadwal & Kalender Kemenag</Badge>
+            <Badge variant="default">Jadwal & Kalender Pendidikan</Badge>
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground">
             Konfigurasi jam masuk/pulang harian (Senin - Minggu), sinkronisasi kalender hari libur Kemenag & Nasional, serta radius geofence.
@@ -406,7 +406,7 @@ export function AttendanceSettingsView({
           }`}
         >
           <CalendarDays className="size-4" />
-          <span>Kalender Hari Libur Kemenag ({holidays.length})</span>
+          <span>Kalender Hari Libur Nasional & Madrasah ({holidays.length})</span>
         </button>
 
         <button
@@ -656,7 +656,7 @@ export function AttendanceSettingsView({
         </form>
       )}
 
-      {/* TAB 2: Kalender Hari Libur Kemenag & Nasional + Rentang Waktu */}
+      {/* TAB 2: Kalender Hari Libur Nasional & Madrasah & Nasional + Rentang Waktu */}
       {activeTab === "holidays" && (
         <div className="flex flex-col gap-6">
           {/* SYNC BANNER: Kemenag & National Holidays */}
@@ -668,7 +668,7 @@ export function AttendanceSettingsView({
               <div className="flex flex-col">
                 <div className="flex items-center gap-2">
                   <h3 className="font-bold text-sm sm:text-base text-foreground">
-                    Sinkronisasi Kalender Kemenag & Libur Nasional
+                    Sinkronisasi Kalender Nasional & Libur Nasional
                   </h3>
                   <Badge variant="gold">SKB 3 Menteri</Badge>
                 </div>
@@ -1072,7 +1072,7 @@ export function AttendanceSettingsView({
               <div className="flex flex-col gap-1 leading-relaxed">
                 <span className="font-bold text-foreground">Bagaimana cara kerja radius ini?</span>
                 <p>
-                  Aplikasi mobile Flutter akan mengambil koordinat GPS perangkat guru saat mereka menekan tombol presensi. Server kemudian menghitung jarak garis lurus menggunakan <strong>Haversine Formula</strong>. Jika jarak &le; {radiusMeters} meter, presensi disetujui; jika lebih, presensi langsung ditolak dengan pesan peringatan.
+                  Portal Mobile Guru (Web PWA) akan mengambil koordinat GPS perangkat guru saat mereka menekan tombol presensi. Server kemudian menghitung jarak garis lurus menggunakan <strong>Haversine Formula</strong>. Jika jarak &le; {radiusMeters} meter, presensi disetujui; jika lebih, presensi langsung ditolak dengan pesan peringatan.
                 </p>
               </div>
             </div>

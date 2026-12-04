@@ -25,7 +25,7 @@ export default async function SuperadminPage() {
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-              Pusat Kendali Superadmin Kemenag
+              Pusat Kendali Superadmin
             </h1>
             <Badge variant="gold">Akses Penuh</Badge>
           </div>

@@ -208,9 +208,6 @@ export function MobileLoginView() {
               </div>
 
               <div className="flex flex-col">
-                <span className="hidden text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-200/90">
-                  Kementerian Agama
-                </span>
                 <h1 className="text-xl lg:text-2xl font-extrabold tracking-tight text-white leading-tight">
                   E-Presensi GTK
                 </h1>

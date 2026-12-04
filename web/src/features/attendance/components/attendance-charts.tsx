@@ -87,18 +87,38 @@ export function AttendanceCharts({
     { label: `Di Luar Radius (> ${radiusMeters}m)`, count: "0 Guru", percent: 0, color: "bg-rose-500" },
   ];
 
-  // Today's Operational Timeline from database settings
+  // Today's Operational Timeline computed dynamically against current WIB time
+  const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const nowMinutes = wibNow.getUTCHours() * 60 + wibNow.getUTCMinutes();
+  const toMins = (hhmm: string) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    return !isNaN(h) && !isNaN(m) ? h * 60 + m : 0;
+  };
+
   const operationalSchedule = [
-    { time: "06:30 WIB", event: "Gerbang Dibuka & Radar Geofence Standby", done: true },
-    { time: `${workStartTime} WIB`, event: "Jam Masuk Resmi & Apel Pagi Madrasah", done: true },
-    { time: `${lateThreshold} WIB`, event: "Batas Akhir Toleransi (Masuk Kategori Terlambat)", done: true },
-    { time: "12:00 WIB", event: "Istirahat & Sholat Dzuhur Berjamaah", done: false },
-    { time: `${workEndTime} WIB`, event: "Jam Kepulangan & Presensi Clock-Out Dibuka", done: false },
+    { time: "06:30 WIB", event: "Gerbang Dibuka & Radar Geofence Standby", done: nowMinutes >= 390 },
+    { time: `${workStartTime} WIB`, event: "Jam Masuk Resmi & Apel Pagi Madrasah", done: nowMinutes >= toMins(workStartTime) },
+    { time: `${lateThreshold} WIB`, event: "Batas Akhir Toleransi (Masuk Kategori Terlambat)", done: nowMinutes >= toMins(lateThreshold) },
+    { time: "12:00 WIB", event: "Istirahat & Sholat Dzuhur Berjamaah", done: nowMinutes >= 720 },
+    { time: `${workEndTime} WIB`, event: "Jam Kepulangan & Presensi Clock-Out Dibuka", done: nowMinutes >= toMins(workEndTime) },
   ];
 
   const attendanceRate = totalTeachers > 0
-    ? Math.round(((presentCount + lateCount) / totalTeachers) * 100)
+    ? Math.min(100, Math.round(((presentCount + lateCount) / totalTeachers) * 100))
     : 0;
+
+  const weeklyActiveDays = weeklyData.filter((d) => (d.hadir || 0) + (d.terlambat || 0) > 0);
+  const weeklyAverageRate =
+    weeklyActiveDays.length > 0 && totalTeachers > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (weeklyActiveDays.reduce((acc, d) => acc + (d.hadir || 0) + (d.terlambat || 0), 0) /
+              (weeklyActiveDays.length * totalTeachers)) *
+              100
+          )
+        )
+      : attendanceRate;
 
   return (
     <div className="flex flex-col gap-6">
@@ -181,7 +201,9 @@ export function AttendanceCharts({
           </div>
 
           <div className="pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-            <span>Rata-rata kehadiran minggu ini mencapai <strong>92.5%</strong>.</span>
+            <span>
+              Rata-rata kehadiran minggu ini mencapai <strong>{weeklyAverageRate}%</strong>.
+            </span>
             <span className="font-semibold text-primary">Tervalidasi GPS</span>
           </div>
         </div>
@@ -292,7 +314,11 @@ export function AttendanceCharts({
 
           <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
             <ShieldCheck className="size-4 shrink-0 text-emerald-600" />
-            <span>Seluruh presensi hari ini berada di dalam radius {radiusMeters} meter yang sah.</span>
+            <span>
+              {presentCount + lateCount > 0
+                ? `Validasi radius geofence aktif pada batas ${radiusMeters} meter untuk ${presentCount + lateCount} kehadiran hari ini.`
+                : `Radar geofence siaga pada radius ${radiusMeters} meter (belum ada presensi hari ini).`}
+            </span>
           </div>
         </div>
 
@@ -349,7 +375,9 @@ export function AttendanceCharts({
           </div>
 
           <div className="pt-2 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-            <span>Presensi kepulangan guru dibuka pada pukul <strong>14:00 WIB</strong>.</span>
+            <span>
+              Presensi kepulangan guru dibuka pada pukul <strong>{workEndTime} WIB</strong>.
+            </span>
           </div>
         </div>
       </div>
