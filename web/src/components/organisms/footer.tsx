@@ -20,8 +20,11 @@ export function Footer() {
               E-Presensi Madrasah
             </span>
             <span className="hidden sm:inline text-muted-foreground/60">&bull;</span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="hidden text-[11px] text-muted-foreground">
               Kementerian Agama Republik Indonesia &copy; {currentYear}. Hak Cipta Dilindungi.
+            </span>
+            <span className="text-[11px] text-muted-foreground">
+              Created by Developer <span className="font-semibold text-foreground">Vikar Maulana Arrisyad, A.Md.T</span> &copy; {currentYear}
             </span>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { parseWibTimestamp } from "@/lib/date-utils";
 import crypto from "crypto";
 
 export interface FingerprintRawLog {
@@ -140,6 +141,19 @@ export async function updateTeacherFingerprintPin(
 ) {
   const cleanedPin = pin && pin.trim().length > 0 ? pin.trim() : null;
 
+  // Strict multi-tenant isolation (IDOR prevention): ensure teacher belongs to this madrasah
+  const targetTeacher = await prisma.user.findFirst({
+    where: {
+      id: teacherId,
+      madrasahId,
+    },
+    select: { id: true },
+  });
+
+  if (!targetTeacher) {
+    throw new Error("Akses ditolak: Data guru tidak ditemukan pada madrasah Anda.");
+  }
+
   if (cleanedPin) {
     // Cek apakah PIN sudah digunakan guru lain di madrasah yang sama
     const duplicate = await prisma.user.findFirst({
@@ -227,12 +241,14 @@ export async function getFingerprintSyncLogs(madrasahId: string, limit = 20) {
  */
 export async function getMadrasahByApiKey(apiKey: string) {
   if (!apiKey || apiKey.trim().length === 0) return null;
-  return await prisma.madrasah.findUnique({
+  const madrasah = await prisma.madrasah.findUnique({
     where: { fingerprintApiKey: apiKey.trim() },
     include: {
       settings: true,
     },
   });
+  if (!madrasah || !madrasah.isActive) return null;
+  return madrasah;
 }
 
 /**
@@ -268,17 +284,17 @@ export async function processFingerprintAttendanceBatch(
   const defaultLateThreshold = madrasah.settings?.lateThreshold || "07:15";
   const defaultWorkEndTime = madrasah.settings?.workEndTime || "14:00";
 
-  // Parse daily schedules jika ada
-  let dailyScheduleMap: Record<number, { lateThreshold?: string; workEndTime?: string }> = {};
+  // Parse daily schedules jika ada (key: 1=Senin..7=Minggu)
+  const dailyScheduleMap: Record<number, { lateThreshold?: string; endTime?: string }> = {};
   if (madrasah.settings?.dailySchedules) {
     try {
       const parsed = JSON.parse(madrasah.settings.dailySchedules);
       if (Array.isArray(parsed)) {
-        parsed.forEach((d: any) => {
+        parsed.forEach((d: { day?: number; lateThreshold?: string; endTime?: string; workEndTime?: string }) => {
           if (d.day !== undefined) {
             dailyScheduleMap[d.day] = {
               lateThreshold: d.lateThreshold,
-              workEndTime: d.workEndTime,
+              endTime: d.endTime || d.workEndTime,
             };
           }
         });
@@ -351,21 +367,21 @@ export async function processFingerprintAttendanceBatch(
       continue;
     }
 
-    // Parse waktu scan (WIB / Local timezone)
-    const scanDate = new Date(log.timestamp);
+    // Parse waktu scan secara eksplisit sebagai WIB (+07:00) jika tidak ber-offset
+    const scanDate = parseWibTimestamp(log.timestamp);
     if (isNaN(scanDate.getTime())) {
       ignoredCount++;
       continue;
     }
 
-    // Format YYYY-MM-DD
-    // Pastikan menggunakan tanggal lokal Indonesia (WIB UTC+7) jika timestamp ISO
+    // Format YYYY-MM-DD berbasis WIB (UTC+7)
     const localTime = new Date(scanDate.getTime() + 7 * 60 * 60 * 1000);
     const year = localTime.getUTCFullYear();
     const month = String(localTime.getUTCMonth() + 1).padStart(2, "0");
     const day = String(localTime.getUTCDate()).padStart(2, "0");
     const dateStr = `${year}-${month}-${day}`;
-    const dayOfWeek = localTime.getUTCDay(); // 0: Sun, 1: Mon, ...
+    const rawDow = localTime.getUTCDay(); // 0: Sun, 1: Mon, ...
+    const dayOfWeek = rawDow === 0 ? 7 : rawDow; // 1: Mon ... 7: Sun (sesuai dailySchedules)
 
     // Standarisasi UTC date midnight untuk database constraint @@unique([userId, date])
     const calendarUtcDate = new Date(Date.UTC(year, parseInt(month, 10) - 1, parseInt(day, 10), 0, 0, 0, 0));
@@ -400,7 +416,7 @@ export async function processFingerprintAttendanceBatch(
     // Cek setting ambang batas untuk hari tersebut
     const specificSchedule = dailyScheduleMap[group.dayOfWeek];
     const lateThreshold = specificSchedule?.lateThreshold || defaultLateThreshold;
-    const workEndTime = specificSchedule?.workEndTime || defaultWorkEndTime;
+    void defaultWorkEndTime;
 
     // Helper format HH:mm dalam WIB
     const toHhMm = (date: Date) => {

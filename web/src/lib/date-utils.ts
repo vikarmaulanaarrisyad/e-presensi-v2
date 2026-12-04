@@ -54,3 +54,54 @@ export function getMonthUtcRange(year: number, month: number): { startDate: Date
 export function toUtcDateString(date: Date): string {
   return date.toISOString().split("T")[0];
 }
+
+/**
+ * Ambil komponen tanggal & waktu saat ini (atau Date tertentu) secara konsisten dalam zona waktu WIB (UTC+7),
+ * aman dijalankan baik di server lokal WIB maupun server cloud UTC (Vercel).
+ */
+export function getWibDateParts(date: Date = new Date()) {
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  const year = wib.getUTCFullYear();
+  const month = wib.getUTCMonth() + 1;
+  const day = wib.getUTCDate();
+  const hours = wib.getUTCHours();
+  const minutes = wib.getUTCMinutes();
+  const seconds = wib.getUTCSeconds();
+  const dayOfWeek = wib.getUTCDay(); // 0 = Minggu, 1 = Senin, ..., 6 = Sabtu
+  const isoDay = dayOfWeek === 0 ? 7 : dayOfWeek; // 1 = Senin, ..., 7 = Minggu
+  const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const hhmm = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  return {
+    year,
+    month,
+    day,
+    hours,
+    minutes,
+    seconds,
+    dayOfWeek,
+    isoDay,
+    dateStr,
+    hhmm,
+  };
+}
+
+/**
+ * Parse string timestamp dari mesin fingerprint / input manual tanpa offset zona waktu
+ * secara eksplisit sebagai WIB (+07:00), sambil tetap menghormati ISO string yang sudah ber-offset (Z / +HH:mm).
+ */
+export function parseWibTimestamp(input: string | Date): Date {
+  if (input instanceof Date) return input;
+  const raw = String(input).trim();
+  // Jika sudah mengandung timezone (Z atau +07:00 / -05:00), parse langsung
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+    return new Date(raw);
+  }
+  // Format standar "YYYY-MM-DD HH:mm:ss" atau "YYYY-MM-DDTHH:mm:ss" atau "YYYY-MM-DD HH:mm"
+  const m = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
+  if (m) {
+    const [, y, mo, d, h, mi, s = "00"] = m;
+    const isoWib = `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}T${h.padStart(2, "0")}:${mi.padStart(2, "0")}:${s.padStart(2, "0")}+07:00`;
+    return new Date(isoWib);
+  }
+  return new Date(raw);
+}

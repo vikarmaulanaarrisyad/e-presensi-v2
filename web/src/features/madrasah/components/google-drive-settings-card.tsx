@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState, useEffect, useTransition } from "react";
 import {
   Cloud,
   CheckCircle2,
@@ -37,6 +37,46 @@ export function GoogleDriveSettingsCard({
 }: GoogleDriveSettingsCardProps) {
   const [data, setData] = useState(initialData);
   const [isPending, startTransition] = useTransition();
+
+  // Display feedback after returning from Google Drive OAuth callback
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const driveStatus = params.get("drive_status");
+    const driveError = params.get("drive_error");
+    const msg = params.get("msg");
+
+    if (driveStatus === "connected") {
+      Swal.fire({
+        icon: "success",
+        title: "Google Drive Terhubung!",
+        text: "Akun Google Drive madrasah berhasil dihubungkan dan folder arsip foto presensi telah dibuat.",
+        confirmButtonColor: "#059669",
+      });
+    } else if (driveStatus === "cancelled") {
+      Swal.fire({
+        icon: "info",
+        title: "Koneksi Dibatalkan",
+        text: "Proses otorisasi Google Drive dibatalkan.",
+        confirmButtonColor: "#059669",
+      });
+    } else if (driveStatus === "error" || driveError) {
+      Swal.fire({
+        icon: "error",
+        title: "Gagal Menghubungkan Google Drive",
+        text:
+          msg ||
+          (driveError === "missing_credentials"
+            ? "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum dikonfigurasi di server."
+            : "Terjadi kesalahan saat menghubungkan Google Drive."),
+      });
+    }
+
+    if (driveStatus || driveError) {
+      const cleanUrl = window.location.pathname;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  }, []);
 
   const handleToggle = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextState = e.target.checked;

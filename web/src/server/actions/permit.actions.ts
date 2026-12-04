@@ -8,6 +8,7 @@ import {
   rejectPermit,
   getTeacherPermits,
   getAllPermits,
+  cancelTeacherPermit,
 } from "@/server/repositories/permit.repo";
 import { getFingerprintConfig } from "@/server/repositories/fingerprint.repo";
 import { requireAuth, requireMadrasahAdmin } from "@/server/utils/auth-guard";
@@ -82,7 +83,8 @@ export async function approvePermitAction(permitId: string) {
   try {
     const { user, madrasahId } = await requireMadrasahAdmin();
 
-    const result = await approvePermit(madrasahId, permitId, user.id);
+    const scopedMadrasahId = user.role === "SUPERADMIN" ? null : madrasahId;
+    const result = await approvePermit(scopedMadrasahId, permitId, user.id);
 
     revalidatePath("/admin");
     revalidatePath("/admin/reports");
@@ -107,7 +109,8 @@ export async function rejectPermitAction(permitId: string, rejectionReason: stri
   try {
     const { user, madrasahId } = await requireMadrasahAdmin();
 
-    const result = await rejectPermit(madrasahId, permitId, user.id, rejectionReason);
+    const scopedMadrasahId = user.role === "SUPERADMIN" ? null : madrasahId;
+    const result = await rejectPermit(scopedMadrasahId, permitId, user.id, rejectionReason);
 
     revalidatePath("/admin");
     revalidatePath("/admin/permits");
@@ -149,10 +152,34 @@ export async function getAdminPermitsListAction(filter?: {
 export async function getTeacherPermitHistoryAction() {
   try {
     const session = await requireAuth();
-    const history = await getTeacherPermits(session.id, 20);
+    const history = await getTeacherPermits(session.id, 30);
     return { success: true, data: history };
   } catch (error: any) {
     console.error("Gagal memuat riwayat izin guru:", error);
     return { error: error?.message || "Gagal memuat riwayat izin." };
+  }
+}
+
+/**
+ * Action untuk membatalkan pengajuan izin milik guru yang masih berstatus PENDING
+ */
+export async function cancelTeacherPermitAction(permitId: string) {
+  try {
+    const session = await requireAuth();
+    await cancelTeacherPermit(session.id, permitId);
+
+    revalidatePath("/guru");
+    revalidatePath("/admin");
+    revalidatePath("/admin/permits");
+
+    return {
+      success: true,
+      message: "Pengajuan izin berhasil dibatalkan.",
+    };
+  } catch (error: unknown) {
+    console.error("Gagal membatalkan pengajuan izin:", error);
+    return {
+      error: error instanceof Error ? error.message : "Gagal membatalkan pengajuan izin.",
+    };
   }
 }

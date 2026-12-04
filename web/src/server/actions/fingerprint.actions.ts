@@ -13,6 +13,7 @@ import {
   type FingerprintRawLog,
 } from "@/server/repositories/fingerprint.repo";
 import { requireMadrasahAdmin } from "@/server/utils/auth-guard";
+import { parseWibTimestamp } from "@/lib/date-utils";
 import { revalidatePath } from "next/cache";
 
 export async function fetchFingerprintData(madrasahId?: string) {
@@ -154,7 +155,7 @@ export async function uploadManualUsbLogAction(
           timestampStr = `${parts[1]} ${parts[2]}`;
         }
 
-        const dateTest = new Date(timestampStr);
+        const dateTest = parseWibTimestamp(timestampStr);
         if (!isNaN(dateTest.getTime())) {
           parsedLogs.push({
             pin,

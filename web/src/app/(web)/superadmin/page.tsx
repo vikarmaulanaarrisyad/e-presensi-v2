@@ -1,12 +1,19 @@
 import React from "react";
 import { MadrasahTable, type MadrasahRow } from "@/features/madrasah/components/madrasah-table";
 import { fetchSuperadminDashboard } from "@/server/actions/madrasah.actions";
-import { Building2, Users, UserCheck, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { auth } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { Building2, Users, UserCheck, CheckCircle2 } from "lucide-react";
 import { Badge } from "@/components/atoms/badge";
 
 export const dynamic = "force-dynamic";
 
 export default async function SuperadminPage() {
+  const session = await auth();
+  if (!session?.user || session.user.role !== "SUPERADMIN") {
+    redirect("/admin");
+  }
+
   const res = await fetchSuperadminDashboard();
   const madrasahs = (res?.data?.madrasahs || []) as unknown as MadrasahRow[];
   const stats = res?.data?.stats;

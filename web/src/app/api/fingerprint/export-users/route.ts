@@ -31,8 +31,17 @@ export async function GET(request: NextRequest) {
 
     if (!targetMadrasahId) {
       const session = await auth();
-      if (session?.user?.madrasahId) {
-        targetMadrasahId = session.user.madrasahId;
+      const role = session?.user?.role;
+      if (session?.user) {
+        if (role !== "ADMIN_MADRASAH" && role !== "SUPERADMIN") {
+          return NextResponse.json(
+            { error: "Akses ditolak: Hanya Administrator Madrasah yang dapat mengunduh data mesin fingerprint." },
+            { status: 403 }
+          );
+        }
+        if (session.user.madrasahId) {
+          targetMadrasahId = session.user.madrasahId;
+        }
       }
     }
 

@@ -1,296 +1,496 @@
 "use client";
 
 import React, { useState } from "react";
+import {
+  Home,
+  BookOpen,
+  CalendarCheck2,
+  FileCheck2,
+  UserCircle2,
+  Bell,
+  Building2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { MobileHomeView } from "./mobile-home-view";
 import { MobileHistoryView } from "./mobile-history-view";
 import { MobilePermitView } from "./mobile-permit-view";
 import { MobileProfileView } from "./mobile-profile-view";
 import { MobileJournalView } from "./mobile-journal-view";
+import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
 
-interface MobileAppShellProps {
-  data: {
-    teacher: {
-      id: string;
-      name: string;
-      nip: string;
-      email: string;
-      phone: string;
-      avatarUrl?: string | null;
-      madrasahName: string;
-      madrasahAddress: string;
-    };
-    settings: {
-      latitude: number;
-      longitude: number;
-      radiusMeters: number;
-      workStartTime: string;
-      lateThreshold: string;
-      workEndTime: string;
-      requireSelfie: boolean;
-      allowBackdatedAttendance?: boolean;
-    };
-    todayLog?: {
-      id: string;
-      status: string;
-      checkInTime: string | null;
-      checkInDistance: number | null;
-      checkInPhotoUrl: string | null;
-      checkInLat?: number | null;
-      checkInLng?: number | null;
-      checkOutTime: string | null;
-      checkOutDistance: number | null;
-      checkOutPhotoUrl: string | null;
-      notes?: string | null;
-    } | null;
-    holiday?: {
-      name: string;
-      isNational: boolean;
-      description?: string | null;
-    } | null;
-    isWeekend?: boolean;
+export type MobileTabId = "home" | "journal" | "history" | "permit" | "profile";
+
+export interface MobileShellData {
+  teacher: {
+    id: string;
+    name: string;
+    nip: string;
+    email: string;
+    phone: string;
+    avatarUrl?: string | null;
+    positionName?: string;
+    isHeadmaster?: boolean;
+    madrasahName: string;
+    madrasahAddress: string;
   };
-  onRefresh: () => void;
-  initialTab?: TabId;
+  settings: {
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    workStartTime: string;
+    lateThreshold: string;
+    workEndTime: string;
+    requireSelfie: boolean;
+    allowBackdatedAttendance?: boolean;
+  };
+  todayLog?: {
+    id: string;
+    status: string;
+    checkInTime: string | null;
+    checkInDistance: number | null;
+    checkInPhotoUrl: string | null;
+    checkInLat?: number | null;
+    checkInLng?: number | null;
+    checkOutTime: string | null;
+    checkOutDistance: number | null;
+    checkOutPhotoUrl: string | null;
+    notes?: string | null;
+  } | null;
+  holiday?: {
+    name: string;
+    isNational: boolean;
+    description?: string | null;
+  } | null;
+  isWeekend?: boolean;
+  monthlyStats?: {
+    presentMonth: number;
+    lateMonth: number;
+    permitMonth: number;
+    sickMonth: number;
+    absentMonth: number;
+    totalMonth: number;
+    totalWorkHours: string;
+    disciplineRate: number;
+  };
 }
 
-type TabId = "home" | "journal" | "history" | "permit" | "profile";
+interface MobileAppShellProps {
+  data: MobileShellData;
+  onRefresh: () => void;
+  initialTab?: MobileTabId;
+}
 
-const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
+const navItems: {
+  id: MobileTabId;
+  label: string;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
   {
     id: "home",
     label: "Beranda",
-    icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-        <polyline points="9 22 9 12 15 12 15 22"/>
-      </svg>
-    ),
+    title: "Beranda Presensi",
+    subtitle: "Pantau jadwal, GPS, dan catat kehadiran harian",
+    icon: Home,
   },
   {
     id: "journal",
-    label: "Jurnal KBM",
-    icon: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-        <line x1="8" y1="7" x2="16" y2="7"/>
-        <line x1="8" y1="11" x2="14" y2="11"/>
-      </svg>
-    ),
+    label: "Jurnal",
+    title: "Jurnal KBM Harian",
+    subtitle: "Dokumentasi materi, kelas, dan aktivitas mengajar",
+    icon: BookOpen,
   },
   {
     id: "history",
     label: "Riwayat",
-    icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 3h6l3 18 3-12 2 6h4"/>
-      </svg>
-    ),
+    title: "Riwayat Kehadiran",
+    subtitle: "Rekapitulasi absensi dan bukti foto bulanan",
+    icon: CalendarCheck2,
   },
   {
     id: "permit",
     label: "Izin",
-    icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-        <polyline points="14 2 14 8 20 8"/>
-        <line x1="16" y1="13" x2="8" y2="13"/>
-        <line x1="16" y1="17" x2="8" y2="17"/>
-        <polyline points="10 9 9 9 8 9"/>
-      </svg>
-    ),
+    title: "Izin & Dinas Luar",
+    subtitle: "Ajukan permohonan resmi dan pantau status persetujuan",
+    icon: FileCheck2,
   },
   {
     id: "profile",
     label: "Profil",
-    icon: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-        <circle cx="12" cy="7" r="4"/>
-      </svg>
-    ),
+    title: "Profil & Keamanan",
+    subtitle: "Informasi kepegawaian dan pengaturan kata sandi",
+    icon: UserCircle2,
   },
 ];
 
-const tabOrder: TabId[] = ["home", "journal", "history", "permit", "profile"];
+const tabOrder: MobileTabId[] = ["home", "journal", "history", "permit", "profile"];
 
 export function MobileAppShell({ data, onRefresh, initialTab }: MobileAppShellProps) {
-  const [activeTab, setActiveTab] = useState<TabId>(() => {
+  const [activeTab, setActiveTab] = useState<MobileTabId>(() => {
     if (initialTab && tabOrder.includes(initialTab)) return initialTab;
     return "home";
   });
   const [animationClass, setAnimationClass] = useState<string>("animate-tab-fade-up");
+  const [logoError, setLogoError] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
 
-  const handleTabChange = (nextTab: TabId) => {
+  const currentNav = navItems.find((n) => n.id === activeTab) || navItems[0];
+
+  const handleTabChange = (nextTab: MobileTabId) => {
     if (nextTab === activeTab) return;
     const currentIndex = tabOrder.indexOf(activeTab);
     const nextIndex = tabOrder.indexOf(nextTab);
-    setAnimationClass(nextIndex > currentIndex ? "animate-tab-slide-right" : "animate-tab-slide-left");
+    setAnimationClass(
+      nextIndex > currentIndex ? "animate-tab-slide-right" : "animate-tab-slide-left"
+    );
     setActiveTab(nextTab);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
+  const hasCheckedOut = Boolean(data.todayLog?.checkOutTime);
+  const hasCheckedIn = Boolean(data.todayLog?.checkInTime);
+
   return (
-    <div
-      className="relative w-full min-h-screen flex flex-col text-[#0b1c30] select-none"
-      style={{
-        fontFamily: "'Plus Jakarta Sans', sans-serif",
-        backgroundColor: "#f8f9ff",
-      }}
-    >
-      {/* ── TOP HEADER ── */}
-      <header
-        className="fixed top-0 w-full z-50 pt-safe"
-        style={{
-          background: "rgba(248,249,255,0.88)",
-          backdropFilter: "blur(16px)",
-          WebkitBackdropFilter: "blur(16px)",
-          boxShadow: "0 1px 8px rgba(0,0,0,0.04)",
-          maxWidth: "inherit",
-        }}
-      >
-        <div className="h-16 px-4 flex items-center justify-between">
-          {/* Logo + Title with Animated Crossfade */}
-          <div className="flex items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              alt="Logo E-Presensi"
-              className="h-8 w-auto object-contain rounded-md"
-              src="/icons/app-logo.png"
-              onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-            />
-            <div key={activeTab} className="flex flex-col animate-title-fade">
-              <span className="text-[11px] text-[#444653] font-semibold leading-none">E-Presensi Guru</span>
-              <h1 className="text-[14px] font-bold text-[#0b1c30] leading-tight">
-                {activeTab === "home" && "Beranda"}
-                {activeTab === "journal" && "Jurnal Pembelajaran KBM"}
-                {activeTab === "history" && "Riwayat Kehadiran"}
-                {activeTab === "permit" && "Pengajuan Izin"}
-                {activeTab === "profile" && "Profil Pengguna"}
-              </h1>
+    <div className="min-h-screen w-full flex bg-slate-100/90 text-slate-900 font-sans antialiased select-none">
+      {/* ================================================================= */}
+      {/* DESKTOP EXECUTIVE SIDEBAR (lg+)                                   */}
+      {/* ================================================================= */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-72 lg:fixed lg:inset-y-0 lg:left-0 z-40 bg-gradient-to-b from-[#022c22] via-[#064e3b] to-[#022c22] text-white border-r border-emerald-950/60 shadow-2xl overflow-hidden">
+        {/* Subtle Architectural Dot Pattern & Glow */}
+        <div
+          className="absolute inset-0 opacity-[0.07] pointer-events-none"
+          style={{
+            backgroundImage: "radial-gradient(#fde68a 1px, transparent 1px)",
+            backgroundSize: "20px 20px",
+          }}
+        />
+        <div className="absolute -top-24 -right-24 size-56 rounded-full bg-emerald-400/20 blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -left-20 size-56 rounded-full bg-amber-300/10 blur-3xl pointer-events-none" />
+
+        {/* Brand Header */}
+        <div className="relative z-10 px-6 pt-6 pb-5 border-b border-white/10">
+          <div className="flex items-center gap-3">
+            <div className="size-11 rounded-2xl bg-white p-1.5 shadow-lg shadow-black/20 ring-2 ring-white/15 flex items-center justify-center shrink-0">
+              {!logoError ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src="/icons/app-logo.png"
+                  alt="Logo E-Presensi GTK"
+                  className="size-full object-contain"
+                  onError={() => setLogoError(true)}
+                />
+              ) : (
+                <Building2 className="size-6 text-emerald-700" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[15px] font-extrabold tracking-tight text-white leading-tight truncate">
+                  E-Presensi GTK
+                </h1>
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/30 text-amber-200 text-[9px] font-bold uppercase tracking-wider">
+                  Guru
+                </span>
+              </div>
+              <p className="text-[11px] text-emerald-200/80 truncate mt-0.5">
+                {data.teacher.madrasahName}
+              </p>
             </div>
           </div>
-
-          {/* Right actions */}
-          <div className="flex items-center gap-1">
-            {/* Notif bell */}
-            <button
-              aria-label="Notifikasi"
-              className="w-11 h-11 relative flex items-center justify-center rounded-full text-[#0b1c30] hover:bg-[#e5eeff] transition-colors active:scale-95"
-            >
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
-                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-              </svg>
-              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#ba1a1a] ring-2 ring-[#f8f9ff]" />
-            </button>
-            {/* Avatar Button */}
-            <button
-              type="button"
-              onClick={() => handleTabChange("profile")}
-              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ml-1 transition-all active:scale-95 ${
-                activeTab === "profile" ? "ring-2 ring-[#00288e] bg-[#00288e]" : "bg-[#00288e] hover:opacity-90"
-              }`}
-              title="Profil Guru"
-            >
-              <span className="text-white text-[13px] font-bold">
-                {data.teacher.name.charAt(0)}
-              </span>
-            </button>
-          </div>
         </div>
-      </header>
 
-      {/* ── SCROLLABLE BODY WITH DIRECTIONAL ANIMATION ── */}
-      <main
-        className="flex-1 overflow-y-auto"
-        style={{ paddingTop: "64px", paddingBottom: "80px" }}
-      >
-        <div key={activeTab} className={`px-4 py-4 ${animationClass}`}>
-          {activeTab === "home" && (
-            <MobileHomeView
-              data={data}
-              onRefresh={onRefresh}
-              onOpenHistoryTab={() => handleTabChange("permit")}
-              onOpenJournalTab={() => handleTabChange("journal")}
-            />
-          )}
-          {activeTab === "journal" && (
-            <MobileJournalView userId={data.teacher.id} />
-          )}
-          {activeTab === "history" && (
-            <MobileHistoryView userId={data.teacher.id} />
-          )}
-          {activeTab === "permit" && (
-            <MobilePermitView
-              userId={data.teacher.id}
-              onSuccess={() => {
-                onRefresh();
-                handleTabChange("history");
-              }}
-            />
-          )}
-          {activeTab === "profile" && (
-            <MobileProfileView
-              teacher={data.teacher}
-              settings={data.settings}
-            />
-          )}
+        {/* Teacher Mini Card */}
+        <div className="relative z-10 px-4 pt-4">
+          <button
+            type="button"
+            onClick={() => handleTabChange("profile")}
+            className="w-full p-3 rounded-2xl bg-white/[0.08] hover:bg-white/[0.12] border border-white/10 backdrop-blur-xs flex items-center gap-3 transition-all text-left cursor-pointer"
+          >
+            {data.teacher.avatarUrl && !avatarError ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={getOptimizedPhotoUrl(data.teacher.avatarUrl)}
+                alt={data.teacher.name}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarError(true)}
+                className="size-10 rounded-xl object-cover ring-2 ring-emerald-300/40 shrink-0"
+              />
+            ) : (
+              <div className="size-10 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 text-emerald-950 font-extrabold text-sm flex items-center justify-center shrink-0 shadow-sm">
+                {data.teacher.name.charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-white truncate">{data.teacher.name}</p>
+              <p className="text-[10.5px] text-emerald-200/80 font-mono truncate">
+                {data.teacher.nip || "GTK Aktif"}
+              </p>
+              <div className="mt-1 inline-flex items-center gap-1.5 text-[10px] font-semibold">
+                <span
+                  className={`size-1.5 rounded-full ${
+                    hasCheckedOut
+                      ? "bg-emerald-400"
+                      : hasCheckedIn
+                      ? "bg-teal-300 animate-pulse"
+                      : "bg-amber-300 animate-pulse"
+                  }`}
+                />
+                <span className="text-emerald-100/90">
+                  {hasCheckedOut
+                    ? "Presensi Lengkap"
+                    : hasCheckedIn
+                    ? "Sudah Masuk"
+                    : "Belum Absen"}
+                </span>
+              </div>
+            </div>
+          </button>
         </div>
-      </main>
 
-      {/* ── BOTTOM NAV BAR (Material 3 style) ── */}
-      <nav
-        className="fixed bottom-0 w-full z-50 pb-safe"
-        style={{
-          background: "rgba(255,255,255,0.92)",
-          backdropFilter: "blur(20px)",
-          WebkitBackdropFilter: "blur(20px)",
-          boxShadow: "0 -4px 16px -2px rgba(15,23,42,0.05)",
-          maxWidth: "inherit",
-        }}
-      >
-        <div className="h-16 px-4 flex items-center justify-around">
-          {tabs.map((tab) => {
-            const isActive = activeTab === tab.id;
-
+        {/* Navigation Links */}
+        <nav className="relative z-10 flex-1 px-4 py-5 flex flex-col gap-1.5 overflow-y-auto">
+          <span className="px-3 mb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-300/60">
+            Menu Utama
+          </span>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
             return (
               <button
-                key={tab.id}
+                key={item.id}
                 type="button"
-                onClick={() => handleTabChange(tab.id)}
-                className={`flex flex-col items-center justify-center min-w-[56px] min-h-[48px] transition-all duration-200 active:scale-90 ${
+                onClick={() => handleTabChange(item.id)}
+                className={`w-full px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-left transition-all cursor-pointer ${
                   isActive
-                    ? "text-[#00288e] font-bold"
-                    : "text-[#444653] hover:text-[#0b1c30]"
+                    ? "bg-white text-emerald-950 font-bold shadow-lg shadow-black/20"
+                    : "text-emerald-100/80 hover:bg-white/10 hover:text-white font-medium"
                 }`}
               >
-                {/* Icon with pill bg */}
                 <div
-                  className={`px-3 py-1 rounded-full flex items-center justify-center transition-all duration-300 ${
-                    isActive
-                      ? "bg-[#dde1ff] scale-110 shadow-xs text-[#00288e]"
-                      : "text-[#444653]"
+                  className={`size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                    isActive ? "bg-emerald-100 text-emerald-800" : "bg-white/5 text-emerald-200"
                   }`}
                 >
-                  {tab.icon}
+                  <Icon className="size-4.5" />
                 </div>
-                <span
-                  className={`text-[11px] mt-0.5 leading-none transition-all duration-200 ${
-                    isActive ? "font-bold text-[#00288e] scale-105" : "text-[#444653]"
-                  }`}
-                >
-                  {tab.label}
-                </span>
-
-                {/* Animated active indicator dot */}
-                {isActive && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00288e] mt-0.5 animate-in zoom-in duration-200" />
-                )}
+                <div className="min-w-0 flex-1">
+                  <span className="text-[13px] block leading-tight">{item.label}</span>
+                  <span
+                    className={`text-[10px] block truncate mt-0.5 ${
+                      isActive ? "text-emerald-700/80 font-medium" : "text-emerald-200/55"
+                    }`}
+                  >
+                    {item.id === "home" && "Presensi & GPS"}
+                    {item.id === "journal" && "Catatan Mengajar"}
+                    {item.id === "history" && "Rekap Bulanan"}
+                    {item.id === "permit" && "Izin, Sakit & Dinas"}
+                    {item.id === "profile" && "Akun & Sandi"}
+                  </span>
+                </div>
               </button>
             );
           })}
+        </nav>
+
+        {/* Sidebar Footer */}
+        <div className="relative z-10 px-5 py-4 border-t border-white/10 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-[11px] text-emerald-200/80">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5 text-amber-300" />
+              Sesi Terenkripsi
+            </span>
+            <span className="font-mono text-emerald-300/70">v2.0</span>
+          </div>
+          <p className="text-[10px] text-emerald-200/55 leading-snug">
+            Created by Developer{" "}
+            <span className="text-emerald-100/85 font-semibold">
+              Vikar Maulana Arrisyad, A.Md.T
+            </span>
+          </p>
         </div>
-      </nav>
+      </aside>
+
+      {/* ================================================================= */}
+      {/* MAIN CONTENT SHELL (Mobile Fullscreen + Desktop Offset Container) */}
+      {/* ================================================================= */}
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-72">
+        {/* ── MOBILE TOP BAR (< lg) ── */}
+        <header className="lg:hidden sticky top-0 z-40 bg-gradient-to-r from-[#022c22] via-[#065f46] to-[#047857] text-white border-b border-white/10 shadow-md">
+          <div className="h-15 px-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="size-9 rounded-xl bg-white p-1 shadow-sm ring-2 ring-white/15 flex items-center justify-center shrink-0">
+                {!logoError ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    alt="Logo E-Presensi"
+                    className="size-full object-contain"
+                    src="/icons/app-logo.png"
+                    onError={() => setLogoError(true)}
+                  />
+                ) : (
+                  <Building2 className="size-5 text-emerald-700" />
+                )}
+              </div>
+              <div key={activeTab} className="flex flex-col min-w-0 animate-title-fade">
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-emerald-200 font-bold uppercase tracking-[0.12em] leading-none">
+                    E-Presensi GTK
+                  </span>
+                  <Sparkles className="size-2.5 text-amber-300" />
+                </div>
+                <h1 className="text-[14px] font-extrabold text-white leading-tight mt-0.5 truncate">
+                  {currentNav.title}
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onRefresh}
+                aria-label="Segarkan Data"
+                title="Segarkan Data"
+                className="size-9 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-50 flex items-center justify-center transition-colors active:scale-95 cursor-pointer border border-white/10"
+              >
+                <RefreshCw className="size-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleTabChange("permit")}
+                aria-label="Pengajuan Izin"
+                title="Pengajuan & Status Izin"
+                className="size-9 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-50 flex items-center justify-center transition-colors active:scale-95 cursor-pointer border border-white/10"
+              >
+                <Bell className="size-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleTabChange("profile")}
+                className={`size-9 rounded-xl overflow-hidden flex items-center justify-center transition-all active:scale-95 cursor-pointer border ${
+                  activeTab === "profile"
+                    ? "ring-2 ring-amber-300 border-amber-300"
+                    : "border-white/25 bg-white/15"
+                }`}
+                title="Profil Guru"
+              >
+                {data.teacher.avatarUrl && !avatarError ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={getOptimizedPhotoUrl(data.teacher.avatarUrl)}
+                    alt={data.teacher.name}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarError(true)}
+                    className="size-full object-cover"
+                  />
+                ) : (
+                  <span className="text-xs font-extrabold text-white">
+                    {data.teacher.name.charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* ── DESKTOP TOP BAR (lg+) ── */}
+        <header className="hidden lg:flex sticky top-0 z-30 h-16 px-8 bg-white/85 backdrop-blur-xl border-b border-slate-200/80 items-center justify-between gap-4">
+          <div key={activeTab} className="animate-title-fade min-w-0">
+            <h2 className="text-[17px] font-extrabold text-slate-900 tracking-tight leading-tight">
+              {currentNav.title}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5 truncate">{currentNav.subtitle}</p>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-xs font-semibold">
+              <Building2 className="size-3.5 text-emerald-600" />
+              <span className="max-w-[220px] truncate">{data.teacher.madrasahName}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200/80 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <RefreshCw className="size-3.5" />
+              <span>Segarkan</span>
+            </button>
+          </div>
+        </header>
+
+        {/* ── PAGE CANVAS ── */}
+        <main className="flex-1 w-full max-w-5xl mx-auto px-4 pt-4 pb-28 lg:px-8 lg:py-7">
+          <div key={activeTab} className={animationClass}>
+            {activeTab === "home" && (
+              <MobileHomeView
+                data={data}
+                onRefresh={onRefresh}
+                onOpenPermitTab={() => handleTabChange("permit")}
+              />
+            )}
+            {activeTab === "journal" && <MobileJournalView userId={data.teacher.id} />}
+            {activeTab === "history" && <MobileHistoryView userId={data.teacher.id} />}
+            {activeTab === "permit" && (
+              <MobilePermitView
+                userId={data.teacher.id}
+                onSuccess={() => {
+                  onRefresh();
+                }}
+              />
+            )}
+            {activeTab === "profile" && (
+              <MobileProfileView teacher={data.teacher} settings={data.settings} />
+            )}
+          </div>
+        </main>
+
+        {/* ── MOBILE FLOATING GLASS DOCK (< lg) ── */}
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-50 px-3 pb-3 pt-1 pointer-events-none">
+          <nav
+            aria-label="Navigasi Portal Guru"
+            className="pointer-events-auto max-w-md mx-auto bg-white/92 backdrop-blur-xl border border-slate-200/90 rounded-[22px] shadow-[0_12px_36px_rgba(2,44,34,0.16)] px-1.5 py-1.5"
+          >
+            <div className="grid grid-cols-5 gap-0.5">
+              {navItems.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleTabChange(tab.id)}
+                    className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-all duration-200 active:scale-95 cursor-pointer ${
+                      isActive
+                        ? "bg-gradient-to-b from-emerald-50 to-emerald-100/80 text-emerald-800 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    <Icon
+                      className={`size-[19px] transition-transform duration-200 ${
+                        isActive ? "scale-105 stroke-[2.4]" : "stroke-[1.9]"
+                      }`}
+                    />
+                    <span
+                      className={`text-[10px] mt-1 leading-none ${
+                        isActive ? "font-extrabold text-emerald-900" : "font-medium text-slate-500"
+                      }`}
+                    >
+                      {tab.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
+      </div>
     </div>
   );
 }

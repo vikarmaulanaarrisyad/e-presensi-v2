@@ -1,8 +1,8 @@
 import React from "react";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import { getTeacherMobileDashboardData } from "@/server/actions/mobile-attendance.actions";
 import { MobileJournalFormView } from "@/features/mobile-app/components/mobile-journal-form-view";
+import { SessionTimeoutWatcher } from "@/components/auth/session-timeout-watcher";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
@@ -15,21 +15,11 @@ export const metadata = {
 export default async function GuruTambahJurnalPage({
   searchParams,
 }: {
-  searchParams: Promise<{ nip?: string; id?: string; date?: string }>;
+  searchParams: Promise<{ id?: string; date?: string }>;
 }) {
   const params = await searchParams;
   const session = await auth();
-
-  let targetUserId = session?.user?.id;
-  if (params?.nip) {
-    const userByNip = await prisma.user.findFirst({
-      where: { nip: params.nip },
-      select: { id: true },
-    });
-    if (userByNip) {
-      targetUserId = userByNip.id;
-    }
-  }
+  const targetUserId = session?.user?.id;
 
   if (!targetUserId) {
     redirect("/guru/login");
@@ -41,18 +31,18 @@ export default async function GuruTambahJurnalPage({
     redirect("/guru/login");
   }
 
+  const expiresAt =
+    session?.user?.expiresAt ||
+    (session?.expires ? new Date(session.expires).getTime() : undefined);
+
   return (
-    <div className="min-h-screen w-full flex justify-center" style={{ background: "#f0f2ff" }}>
-      <div
-        className="w-full sm:max-w-md min-h-screen relative overflow-hidden"
-        style={{ background: "#f8f9ff" }}
-      >
-        <MobileJournalFormView
-          teacher={initialData.teacher}
-          initialJournalId={params?.id || null}
-          initialDate={params?.date || null}
-        />
-      </div>
+    <div className="min-h-screen w-full bg-slate-100/90 text-slate-900">
+      <SessionTimeoutWatcher expiresAt={expiresAt} redirectUrl="/guru/login" />
+      <MobileJournalFormView
+        teacher={initialData.teacher}
+        initialJournalId={params?.id || null}
+        initialDate={params?.date || null}
+      />
     </div>
   );
 }

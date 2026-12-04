@@ -1,6 +1,5 @@
 import React from "react";
 import { MobileLoginView } from "@/features/mobile-app/components/mobile-login-view";
-import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 
@@ -16,23 +15,12 @@ export default async function GuruLoginPage() {
   if (session?.user) {
     if (session.user.role === "TEACHER") {
       redirect("/guru");
+    } else if (session.user.role === "SUPERADMIN") {
+      redirect("/superadmin");
     } else {
       redirect("/admin");
     }
   }
 
-  const schools = await prisma.madrasah.findMany({
-    where: { isActive: true },
-    select: { id: true, name: true, nsm: true },
-    orderBy: { name: "asc" },
-  });
-
-  return (
-    <div className="min-h-screen w-full bg-slate-100/70 dark:bg-slate-950 flex items-center justify-center sm:py-8 sm:px-4">
-      {/* Container: 100% Fullscreen on mobile, centered clean card on desktop */}
-      <div className="w-full sm:max-w-md min-h-screen sm:min-h-0 sm:rounded-3xl bg-[#f8f9ff] sm:shadow-xl sm:border sm:border-[#e5eeff] overflow-hidden">
-        <MobileLoginView schools={schools} />
-      </div>
-    </div>
-  );
+  return <MobileLoginView />;
 }

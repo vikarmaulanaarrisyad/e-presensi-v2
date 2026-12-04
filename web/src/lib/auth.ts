@@ -55,6 +55,10 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         // Match against candidates by comparing password hash
         let matchedUser = null;
         for (const candidate of candidateUsers) {
+          // Block users from deactivated madrasahs (SUPERADMIN is exempt)
+          if (candidate.role !== "SUPERADMIN" && candidate.madrasah && !candidate.madrasah.isActive) {
+            continue;
+          }
           const isValid = await bcrypt.compare(
             parsed.data.password,
             candidate.passwordHash

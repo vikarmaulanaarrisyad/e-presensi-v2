@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 export function middleware(request: NextRequest) {
-  const { pathname, searchParams } = request.nextUrl;
+  const { pathname } = request.nextUrl;
 
   // Session cookie detection (compatible with both http and https NextAuth v5 cookies)
   const sessionToken =
@@ -11,8 +11,6 @@ export function middleware(request: NextRequest) {
     request.cookies.get("next-auth.session-token")?.value ||
     request.cookies.get("__Secure-next-auth.session-token")?.value;
 
-  const isAuthPage = pathname === "/login";
-  const isGuruAuthPage = pathname === "/guru/login";
   const isProtectedAdminPage =
     pathname.startsWith("/admin") ||
     pathname.startsWith("/superadmin");
@@ -24,7 +22,6 @@ export function middleware(request: NextRequest) {
   if (request.headers.has("next-action")) {
     return NextResponse.next();
   }
-
 
   // If visiting protected admin/superadmin page without any session cookie, redirect to /login
   if (isProtectedAdminPage && !sessionToken) {
@@ -40,15 +37,9 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // If already logged in and visiting web admin /login, redirect to /admin
-  if (isAuthPage && sessionToken) {
-    return NextResponse.redirect(new URL("/admin", request.url));
-  }
-
-  // If already logged in and visiting /guru/login, redirect to /guru
-  if (isGuruAuthPage && sessionToken) {
-    return NextResponse.redirect(new URL("/guru", request.url));
-  }
+  // Note: Do NOT blindly redirect /login or /guru/login based on cookie presence alone,
+  // because an expired JWT cookie would cause an infinite redirect loop with server-side auth().
+  // Authenticated redirects are handled safely in /login and /guru/login Server Components via auth().
 
   return NextResponse.next();
 }
@@ -57,7 +48,6 @@ export const config = {
   matcher: [
     "/admin/:path*",
     "/superadmin/:path*",
-    "/login",
     "/guru/:path*",
     "/guru",
   ],

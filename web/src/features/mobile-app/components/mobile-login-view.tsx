@@ -1,310 +1,478 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { 
-  LockOpen,
+import {
   KeyRound,
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  ShieldCheck, 
+  Eye,
+  EyeOff,
+  ArrowRight,
+  ShieldCheck,
   RefreshCw,
   MapPin,
   Headphones,
-  IdCard
+  IdCard,
+  Clock,
+  Camera,
+  BookOpen,
+  AlertCircle,
+  CheckCircle2,
+  Building2,
+  Sparkles,
 } from "lucide-react";
 import { loginWithCredentials } from "@/server/actions/auth.actions";
 import { swalLoading, swalSuccess, swalError, swalClose } from "@/lib/swal";
-import { GoogleLoginModal } from "@/features/auth/components/google-login-modal";
 
-interface MobileLoginViewProps {
-  schools?: { id: string; name: string; nsm: string }[];
-}
+const SAVED_IDENTIFIER_KEY = "epresensi_saved_guru_id";
 
-export function MobileLoginView({ schools }: MobileLoginViewProps = {}) {
+export function MobileLoginView() {
   const router = useRouter();
-  const [nipInput, setNipInput] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [selectedSchool, setSelectedSchool] = useState(schools?.[0]?.id || "min1");
-  const [rememberNip, setRememberNip] = useState(true);
+  const [rememberId, setRememberId] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [isGoogleModalOpen, setIsGoogleModalOpen] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [imgError, setImgError] = useState(false);
+
+  // Live WIB Clock
+  const [timeStr, setTimeStr] = useState<string>("");
+  const [dateStr, setDateStr] = useState<string>("");
+
+  // Restore saved NIP / Email asynchronously after hydration to avoid SSR mismatch
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
+      try {
+        const saved = localStorage.getItem(SAVED_IDENTIFIER_KEY);
+        if (saved) {
+          setIdentifier(saved);
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
+  // Update live WIB clock
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      setTimeStr(
+        now.toLocaleTimeString("id-ID", {
+          timeZone: "Asia/Jakarta",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        })
+      );
+      setDateStr(
+        now.toLocaleDateString("id-ID", {
+          timeZone: "Asia/Jakarta",
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
+      );
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage(null);
 
-    // Clean spaces
-    const cleanNip = nipInput.trim();
-
-    if (!cleanNip) {
-      swalError("Identitas Wajib Diisi", "Silakan masukkan Email / NUPTK / PegID / NIP Anda.");
+    const cleanId = identifier.trim();
+    if (!cleanId) {
+      const msg = "Silakan masukkan Email, NUPTK, PegID, atau NIP Anda.";
+      setErrorMessage(msg);
       return;
     }
     if (!password) {
-      swalError("Kata Sandi Wajib Diisi", "Silakan masukkan kata sandi akun Anda.");
+      const msg = "Silakan masukkan kata sandi akun Anda.";
+      setErrorMessage(msg);
       return;
     }
 
     setIsLoading(true);
-    swalLoading("Memverifikasi Akun...", "Sedang memeriksa data kredensial guru...");
+    swalLoading("Memverifikasi Akun...", "Memeriksa kredensial GTK pada server...");
 
     try {
       const res = await loginWithCredentials({
-        email: cleanNip,
+        email: cleanId,
         password,
       });
 
       if (res?.error) {
         swalClose();
+        setErrorMessage(res.error);
         swalError("Gagal Masuk", res.error);
         setIsLoading(false);
         return;
       }
 
-      swalClose();
-      await swalSuccess("Autentikasi Berhasil!", "Selamat datang di Portal E-Presensi Guru.", 1300);
+      // Persist or clear saved identifier
+      try {
+        if (rememberId) {
+          localStorage.setItem(SAVED_IDENTIFIER_KEY, cleanId);
+        } else {
+          localStorage.removeItem(SAVED_IDENTIFIER_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
 
-      setTimeout(() => {
-        router.push("/guru");
-        router.refresh();
-      }, 500);
+      swalClose();
+      await swalSuccess("Selamat Datang!", "Autentikasi berhasil. Membuka Portal Guru...", 1100);
+
+      const targetRoute =
+        res?.role === "SUPERADMIN"
+          ? "/superadmin"
+          : res?.role === "ADMIN_MADRASAH"
+          ? "/admin"
+          : "/guru";
+
+      router.push(targetRoute);
+      router.refresh();
     } catch {
       swalClose();
-      swalError("Koneksi Gagal", "Gagal menghubungi server database.");
+      const msg = "Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.";
+      setErrorMessage(msg);
+      swalError("Koneksi Gagal", msg);
       setIsLoading(false);
     }
-  };
-
-  const handleBelajarIdLogin = () => {
-    swalLoading("Otentikasi Akun Pembelajaran...", "Mengarahkan ke Google Workspace for Education (belajar.id)...");
-    setTimeout(() => {
-      swalClose();
-      // Auto-fill demo and inform
-      setNipInput("199203152019031002");
-      setPassword("Password123!");
-      swalSuccess("Akun belajar.id Terhubung!", "Kredensial otomatis terverifikasi dengan profil GTK.", 1500);
-    }, 1200);
   };
 
   const openHelpDesk = () => {
     swalSuccess(
       "Pusat Bantuan GTK",
-      "Layanan Tata Usaha & Helpdesk Madrasah:\nWhatsApp: +62 812-9876-5432\nEmail: tu.madrasah@sekolah.id\nJam Layanan: Senin - Jumat (07.00 - 15.30 WIB)",
-      4000
-    );
-  };
-
-  const handleForgotPassword = () => {
-    swalSuccess(
-      "Reset Kata Sandi Akun",
-      "Untuk mereset kata sandi akun GTK, silakan hubungi Operator Madrasah atau Administrator SIMPATIKA / EMIS sekolah Anda.",
-      3500
+      "Jika mengalami kendala masuk akun, data belum terdaftar, atau lupa kata sandi, silakan hubungi Operator Madrasah / Tata Usaha sekolah Anda.",
+      4500
     );
   };
 
   return (
-    <div className="w-full bg-[#f8f9ff] text-[#0b1c30] flex flex-col items-center px-4 py-6 sm:px-6 select-none font-sans min-h-screen">
-
-      {/* 2. App Logo & Branding Showcase */}
-      <div className="relative flex flex-col items-center text-center w-full max-w-xs mb-2">
-        <div className="relative w-24 h-24 sm:w-28 sm:h-28 mb-2 flex items-center justify-center p-2.5 rounded-3xl bg-white shadow-md border border-[#e5eeff]/90 overflow-hidden">
-          <img
-            alt="Logo E-Presensi GTK"
-            className="w-full h-full object-contain"
-            src="/icons/app-logo.png"
-            onError={() => setImgError(true)}
+    <div className="min-h-screen w-full bg-slate-100 lg:bg-gradient-to-br lg:from-slate-100 lg:via-emerald-50/40 lg:to-slate-200/80 flex flex-col lg:items-center lg:justify-center lg:p-8 font-sans antialiased text-slate-900">
+      {/* Main Unified Container: Fullscreen native feel on mobile, refined split-card on desktop */}
+      <div className="w-full flex-1 lg:flex-none lg:max-w-5xl lg:rounded-[28px] lg:bg-white lg:shadow-[0_24px_70px_-15px_rgba(6,78,59,0.18)] lg:border lg:border-slate-200/80 lg:overflow-hidden flex flex-col lg:grid lg:grid-cols-12">
+        {/* ============================================================== */}
+        {/* HERO / BRAND PANEL (Top header on mobile, Left column desktop) */}
+        {/* ============================================================== */}
+        <div className="relative lg:col-span-5 bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#047857] text-white px-6 pt-8 pb-16 lg:p-10 flex flex-col justify-between overflow-hidden shrink-0">
+          {/* Subtle Architectural Grid & Ambient Glows */}
+          <div
+            className="absolute inset-0 opacity-[0.09] pointer-events-none"
+            style={{
+              backgroundImage: "radial-gradient(#fde68a 1px, transparent 1px)",
+              backgroundSize: "22px 22px",
+            }}
           />
-        </div>
-        <span className="text-xl font-extrabold text-[#00288e] tracking-tight">
-          E-PRESENSI GTK
-        </span>
-        <span className="text-[11px] font-semibold text-slate-500 tracking-wider uppercase mt-0.5">
-          Guru & Tenaga Kependidikan
-        </span>
-      </div>
+          <div className="absolute -top-24 -right-24 size-72 rounded-full bg-emerald-400/20 blur-3xl pointer-events-none" />
+          <div className="absolute -bottom-28 -left-20 size-72 rounded-full bg-amber-300/15 blur-3xl pointer-events-none" />
 
-      {/* 3. Main Login Card Container */}
-      <div className="w-full max-w-sm mt-2 bg-white rounded-3xl p-5 shadow-sm flex flex-col gap-4 border border-[#e5eeff]">
-        {/* Card Title */}
-        <div className="flex items-center justify-between pb-1">
-          <div>
-            <h2 className="text-base font-bold text-[#0b1c30]">
-              Masuk ke Akun GTK
-            </h2>
-            <p className="text-xs text-[#444653]">
-              Gunakan kredensial resmi kepegawaian Anda
-            </p>
-          </div>
-          <div className="w-9 h-9 rounded-2xl bg-[#dde1ff] flex items-center justify-center text-[#00288e] shrink-0">
-            <LockOpen className="w-5 h-5" />
-          </div>
-        </div>
-
-        <form className="flex flex-col gap-3.5" onSubmit={handleSubmit}>
-          {/* Input Email / NUPTK / PegID / NIP */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-[#0b1c30] flex items-center gap-1.5" htmlFor="nipInput">
-              <IdCard className="w-4 h-4 text-[#00288e]" />
-              <span>Email / NUPTK / PegID / NIP</span>
-            </label>
-            <div className="relative flex items-center">
-              <input
-                id="nipInput"
-                type="text"
-                value={nipInput}
-                onChange={(e) => setNipInput(e.target.value)}
-                placeholder="nama@gmail.com, NUPTK, atau NIP"
-                className="w-full h-12 px-4 rounded-xl bg-[#eff4ff] text-xs sm:text-sm font-medium text-[#0b1c30] placeholder:text-[#757684] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#1e40af] transition-all font-sans"
-                required
-              />
+          {/* Top Bar: Live WIB Time Pill + Status */}
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-[11px] font-medium text-emerald-50">
+              <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="font-mono font-semibold tracking-tight">
+                {timeStr ? `${timeStr} WIB` : "Sinkronisasi WIB"}
+              </span>
             </div>
-          </div>
 
-          {/* Input Kata Sandi */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-[#0b1c30] flex items-center gap-1.5" htmlFor="passwordInput">
-                <KeyRound className="w-4 h-4 text-[#00288e]" />
-                <span>Kata Sandi</span>
-              </label>
-              <button
-                type="button"
-                onClick={handleForgotPassword}
-                className="text-[11px] font-semibold text-[#00288e] hover:underline cursor-pointer"
-              >
-                Lupa Kata Sandi?
-              </button>
-            </div>
-            <div className="relative flex items-center">
-              <input
-                id="passwordInput"
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan kata sandi akun"
-                className="w-full h-12 pl-4 pr-12 rounded-xl bg-[#eff4ff] text-sm text-[#0b1c30] placeholder:text-[#757684] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#1e40af] transition-all"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                aria-label="Tampilkan atau sembunyikan kata sandi"
-                className="absolute right-3 text-[#444653] hover:text-[#00288e] transition-colors p-1 flex items-center cursor-pointer"
-              >
-                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-              </button>
-            </div>
-          </div>
-
-          {/* Checkbox Ingat NIP & Terlindungi Badge */}
-          <div className="flex items-center justify-between pt-0.5">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberNip}
-                onChange={(e) => setRememberNip(e.target.checked)}
-                className="w-4 h-4 rounded text-[#1e40af] focus:ring-0 cursor-pointer accent-[#00288e]"
-              />
-              <span className="text-xs text-[#0b1c30]">Ingat akun di perangkat ini</span>
-            </label>
-            <span className="text-[11px] font-bold text-[#006c4a] flex items-center gap-1 bg-[#82f5c1]/35 px-2 py-0.5 rounded-full border border-[#006c4a]/20">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Terlindungi</span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-300/30 text-amber-200 text-[10px] font-bold uppercase tracking-wider">
+              <Sparkles className="size-3" />
+              Portal GTK
             </span>
           </div>
 
-          {/* Primary CTA: Masuk Sekarang */}
-          <button
-            id="btnLogin"
-            type="submit"
-            disabled={isLoading}
-            className="w-full h-[52px] mt-1 rounded-full bg-[#00288e] hover:bg-[#173bab] active:scale-[0.98] text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-70"
-          >
-            {isLoading ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Memverifikasi Akun...</span>
-              </>
-            ) : (
-              <>
-                <span>Masuk Sekarang</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-              </>
+          {/* Center Brand Identity */}
+          <div className="relative z-10 mt-7 lg:my-auto flex flex-col gap-5">
+            <div className="flex items-center gap-3.5">
+              <div className="size-14 lg:size-16 rounded-2xl bg-white p-2 shadow-xl shadow-black/20 ring-4 ring-white/15 flex items-center justify-center shrink-0 overflow-hidden">
+                {!imgError ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src="/icons/app-logo.png"
+                    alt="Logo E-Presensi GTK"
+                    className="size-full object-contain"
+                    onError={() => setImgError(true)}
+                  />
+                ) : (
+                  <Building2 className="size-8 text-emerald-700" />
+                )}
+              </div>
+
+              <div className="flex flex-col">
+                <span className="hidden text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-200/90">
+                  Kementerian Agama
+                </span>
+                <h1 className="text-xl lg:text-2xl font-extrabold tracking-tight text-white leading-tight">
+                  E-Presensi GTK
+                </h1>
+                <p className="text-xs text-emerald-100/80 mt-0.5">
+                  Guru &amp; Tenaga Kependidikan
+                </p>
+              </div>
+            </div>
+
+            {/* Live Date (Mobile + Desktop) */}
+            {dateStr && (
+              <div className="inline-flex items-center gap-2 text-xs text-emerald-100/90 font-medium">
+                <Clock className="size-3.5 text-amber-300 shrink-0" />
+                <span>{dateStr}</span>
+              </div>
             )}
-          </button>
-        </form>
 
-        {/* Secondary SSO Button: Google / Gmail (Hidden) */}
-        <div className="hidden">
-          {/* Divider */}
-          <div className="relative flex py-1 items-center">
-            <div className="flex-grow h-[1px] bg-[#dce9ff]" />
-            <span className="flex-shrink mx-3 text-[10px] font-bold text-[#757684] uppercase tracking-wider">
-              atau opsi single sign-on
-            </span>
-            <div className="flex-grow h-[1px] bg-[#dce9ff]" />
+            {/* Desktop Feature Highlights */}
+            <div className="hidden lg:flex flex-col gap-3 pt-4 border-t border-white/15">
+              <p className="text-xs text-emerald-100/80 leading-relaxed">
+                Catat kehadiran harian, jurnal pembelajaran KBM, dan pengajuan izin resmi madrasah langsung dari perangkat Anda.
+              </p>
+
+              <div className="flex flex-col gap-2.5 mt-1">
+                {[
+                  {
+                    icon: MapPin,
+                    title: "Geofencing GPS Presisi",
+                    desc: "Validasi radius lokasi madrasah secara real-time",
+                  },
+                  {
+                    icon: Camera,
+                    title: "Verifikasi Selfie Otomatis",
+                    desc: "Dokumentasi kehadiran dengan watermark waktu & lokasi",
+                  },
+                  {
+                    icon: BookOpen,
+                    title: "Jurnal KBM & Izin Digital",
+                    desc: "Terintegrasi langsung dengan laporan BAP & SPTJM",
+                  },
+                ].map((feat) => {
+                  const Icon = feat.icon;
+                  return (
+                    <div
+                      key={feat.title}
+                      className="flex items-start gap-3 p-2.5 rounded-xl bg-white/[0.07] border border-white/10 backdrop-blur-xs"
+                    >
+                      <div className="size-8 rounded-lg bg-emerald-400/20 text-emerald-200 flex items-center justify-center shrink-0 mt-0.5">
+                        <Icon className="size-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white leading-tight">
+                          {feat.title}
+                        </p>
+                        <p className="text-[11px] text-emerald-100/75 leading-snug mt-0.5">
+                          {feat.desc}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsGoogleModalOpen(true)}
-            className="w-full h-[50px] rounded-full bg-white border-2 border-[#dce9ff] text-[#0b1c30] text-xs sm:text-sm font-semibold shadow-xs hover:bg-[#eff4ff] active:scale-[0.98] transition-all flex items-center justify-center gap-3 px-4 cursor-pointer"
-          >
-            <svg className="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24">
-              <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4" />
-              <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853" />
-              <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05" />
-              <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335" />
-            </svg>
-            <span className="truncate">
-              Masuk dengan Akun <span className="font-bold text-[#1E40AF]">Google / Gmail</span>
+          {/* Desktop Footer Security Badge */}
+          <div className="relative z-10 hidden lg:flex items-center justify-between pt-6 border-t border-white/15 text-[11px] text-emerald-200/80">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="size-4 text-amber-300" />
+              Sesi Terenkripsi &amp; Terlindungi
             </span>
-          </button>
+            <span className="font-mono text-emerald-200/70">v2.0</span>
+          </div>
         </div>
 
-        {/* Geolocation & Operational Notice Card */}
-        <div className="p-3.5 rounded-2xl bg-[#eff4ff] border border-[#dce9ff] flex items-start gap-3 mt-3">
-          <MapPin className="w-5 h-5 text-[#006c4a] shrink-0 mt-0.5" />
-          <div className="flex flex-col">
-            <span className="text-xs font-bold text-[#006c4a]">
-              Deteksi Lokasi Presensi Siap
-            </span>
-            <span className="text-[11px] text-[#444653] leading-tight mt-0.5">
-              Radius absensi otomatis aktif pada jangkauan 50m gerbang sekolah saat berhasil masuk.
-            </span>
+        {/* ============================================================== */}
+        {/* LOGIN FORM PANEL (Overlapping sheet on mobile, Right desktop)  */}
+        {/* ============================================================== */}
+        <div className="relative z-20 flex-1 lg:col-span-7 -mt-9 lg:mt-0 bg-white rounded-t-[28px] lg:rounded-none px-5 pt-7 pb-8 sm:px-8 lg:p-11 flex flex-col justify-between shadow-[0_-12px_32px_rgba(2,44,34,0.12)] lg:shadow-none">
+          <div className="w-full max-w-md mx-auto flex flex-col gap-6 my-auto">
+            {/* Heading */}
+            <div className="flex flex-col gap-1.5">
+              <div className="inline-flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold">
+                <CheckCircle2 className="size-3.5 text-emerald-600" />
+                <span>Masuk Akun Pendidik</span>
+              </div>
+              <h2 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900 mt-1">
+                Assalamu&rsquo;alaikum, Bapak/Ibu Guru
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                Masuk menggunakan Email, NUPTK, PegID, atau NIP yang terdaftar di madrasah Anda.
+              </p>
+            </div>
+
+            {/* Inline Error Alert */}
+            {errorMessage && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs flex items-start gap-2.5 animate-in fade-in duration-150">
+                <AlertCircle className="size-4 shrink-0 mt-0.5 text-rose-600" />
+                <span className="font-medium leading-relaxed">{errorMessage}</span>
+              </div>
+            )}
+
+            {/* Form */}
+            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              {/* Identifier Input */}
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="guruIdentifier"
+                  className="text-xs font-bold text-slate-700 flex items-center justify-between"
+                >
+                  <span>Email / NUPTK / PegID / NIP</span>
+                  <span className="text-[11px] font-normal text-slate-400">Identitas GTK</span>
+                </label>
+                <div className="relative flex items-center group">
+                  <IdCard className="size-4.5 text-slate-400 group-focus-within:text-emerald-600 transition-colors absolute left-3.5 pointer-events-none" />
+                  <input
+                    id="guruIdentifier"
+                    type="text"
+                    autoComplete="username"
+                    value={identifier}
+                    onChange={(e) => {
+                      setIdentifier(e.target.value);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                    placeholder="Contoh: 198501012010011001 atau email"
+                    disabled={isLoading}
+                    required
+                    className="w-full h-12 pl-11 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-600/10 transition-all disabled:opacity-60"
+                  />
+                </div>
+              </div>
+
+              {/* Password Input */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="guruPassword"
+                    className="text-xs font-bold text-slate-700"
+                  >
+                    Kata Sandi
+                  </label>
+                  <Link
+                    href="/forgot-password?from=guru"
+                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline transition-colors"
+                  >
+                    Lupa kata sandi?
+                  </Link>
+                </div>
+                <div className="relative flex items-center group">
+                  <KeyRound className="size-4.5 text-slate-400 group-focus-within:text-emerald-600 transition-colors absolute left-3.5 pointer-events-none" />
+                  <input
+                    id="guruPassword"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                    placeholder="Masukkan kata sandi akun Anda"
+                    disabled={isLoading}
+                    required
+                    className="w-full h-12 pl-11 pr-12 rounded-xl bg-slate-50 border border-slate-200/90 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-600/10 transition-all disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                    className="absolute right-3 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Remember Identifier + Security Pill */}
+              <div className="flex items-center justify-between pt-0.5">
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberId}
+                    onChange={(e) => setRememberId(e.target.checked)}
+                    className="size-4 rounded border-slate-300 text-emerald-700 accent-emerald-700 cursor-pointer"
+                  />
+                  <span className="text-xs font-medium text-slate-600">
+                    Ingat NIP / Email saya
+                  </span>
+                </label>
+
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <ShieldCheck className="size-3.5" />
+                  Aman &amp; Terenkripsi
+                </span>
+              </div>
+
+              {/* Primary Submit Button */}
+              <button
+                id="btnLogin"
+                type="submit"
+                disabled={isLoading}
+                className="w-full h-12 mt-2 rounded-xl bg-gradient-to-r from-[#065f46] to-[#047857] hover:from-[#064e3b] hover:to-[#065f46] active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-emerald-900/20 hover:shadow-emerald-900/30 transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-65"
+              >
+                {isLoading ? (
+                  <>
+                    <RefreshCw className="size-4 animate-spin" />
+                    <span>Memverifikasi Akun...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Masuk ke Portal Guru</span>
+                    <ArrowRight className="size-4 group-hover:translate-x-0.5 transition-transform" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Compact Info Strip (Mobile & Desktop) */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
+              <div className="size-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <MapPin className="size-4" />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-xs font-bold text-slate-800">
+                  Verifikasi GPS &amp; Kamera Aktif
+                </span>
+                <span className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  Pastikan izin lokasi (GPS) dan kamera browser aktif saat melakukan presensi masuk dan pulang.
+                </span>
+              </div>
+            </div>
+
+            {/* Footer Links */}
+            <div className="pt-3 border-t border-slate-100 flex flex-col gap-3 text-xs">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={openHelpDesk}
+                  className="inline-flex items-center gap-1.5 text-slate-500 hover:text-emerald-700 font-medium transition-colors cursor-pointer"
+                >
+                  <Headphones className="size-3.5" />
+                  <span>Butuh bantuan? Hubungi Operator</span>
+                </button>
+
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800 hover:underline transition-colors"
+                >
+                  <span>Portal Web Admin</span>
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100/80 text-center text-[11px] text-slate-400">
+                Created by Developer{" "}
+                <span className="font-semibold text-slate-600">
+                  Vikar Maulana Arrisyad, A.Md.T
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
-      {/* 4. Institutional Footer & Technical Support */}
-      <div className="w-full max-w-sm flex flex-col items-center mt-5 text-center gap-2.5 pb-6">
-        {/* Admin Help Pill Link */}
-        <button
-          type="button"
-          onClick={openHelpDesk}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#dce9ff] text-[#444653] hover:text-[#00288e] transition-colors shadow-2xs text-xs font-medium cursor-pointer"
-        >
-          <Headphones className="w-4 h-4 text-[#532a00]" />
-          <span>Kendala login? Hubungi <strong>Admin TU Sekolah</strong></span>
-        </button>
-
-        {/* Switch to Web Admin Link */}
-        <a
-          href="/login"
-          className="text-[11px] text-[#00288e] hover:underline font-semibold mt-1"
-        >
-          Beralih ke Portal Web Admin Madrasah →
-        </a>
-      </div>
-
-      {/* Google Login Modal */}
-      <GoogleLoginModal 
-        isOpen={isGoogleModalOpen} 
-        onClose={() => setIsGoogleModalOpen(false)} 
-      />
     </div>
   );
 }

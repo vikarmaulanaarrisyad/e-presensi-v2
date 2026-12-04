@@ -1,13 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { toUtcMidnight } from "@/lib/date-utils";
 import { PermitStatus, PermitType, AttendanceStatus } from "@prisma/client";
-
-/**
- * Normalisasi Date ke UTC midnight
- */
-function toUtcMidnight(dateInput: string | Date): Date {
-  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0));
-}
 
 /**
  * Buat permohonan izin baru
@@ -31,11 +24,33 @@ export async function createPermitRequest(data: {
   }
 
   const diffTime = Math.abs(end.getTime() - start.getTime());
-  const totalDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+  const rawTotalDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
 
-  if (totalDays > 30) {
+  if (rawTotalDays > 30) {
     throw new Error("Rentang permohonan izin maksimal 30 hari dalam satu pengajuan.");
   }
+
+  // Cek apakah sudah ada pengajuan PENDING atau APPROVED yang tumpang tindih
+  const overlapping = await prisma.permitRequest.findFirst({
+    where: {
+      userId: data.userId,
+      madrasahId: data.madrasahId,
+      status: { in: ["PENDING", "APPROVED"] },
+      startDate: { lte: end },
+      endDate: { gte: start },
+    },
+    select: { id: true, status: true, startDate: true, endDate: true },
+  });
+
+  if (overlapping) {
+    throw new Error(
+      `Sudah terdapat permohonan izin berstatus ${overlapping.status} pada rentang tanggal yang sama.`
+    );
+  }
+
+  // Hitung hari kerja efektif (lewati Minggu / non-hari kerja & hari libur madrasah)
+  const effectiveDates = await resolveEffectivePermitDates(data.madrasahId, start, end);
+  const totalDays = effectiveDates.length > 0 ? effectiveDates.length : rawTotalDays;
 
   const status: PermitStatus = data.autoApprove ? "APPROVED" : "PENDING";
 
@@ -85,7 +100,74 @@ export async function createPermitRequest(data: {
 }
 
 /**
- * Mengaplikasikan status izin ke AttendanceLog untuk setiap hari dalam rentang
+ * Menghitung daftar tanggal kerja efektif pada rentang izin (melewati hari libur rutin & kalender libur madrasah)
+ */
+async function resolveEffectivePermitDates(
+  madrasahId: string,
+  startDate: Date,
+  endDate: Date
+): Promise<Date[]> {
+  const [settings, holidays] = await Promise.all([
+    prisma.madrasahSetting.findUnique({
+      where: { madrasahId },
+      select: { workDays: true, dailySchedules: true },
+    }),
+    prisma.holiday.findMany({
+      where: {
+        madrasahId,
+        OR: [
+          { endDate: null, date: { gte: startDate, lte: endDate } },
+          { date: { lte: endDate }, endDate: { gte: startDate } },
+        ],
+      },
+      select: { date: true, endDate: true },
+    }),
+  ]);
+
+  const workDaysList = settings?.workDays
+    ? settings.workDays.split(",").map((s) => Number(s.trim()))
+    : [1, 2, 3, 4, 5, 6];
+
+  let dailySchedules: Array<{ day: number; isActive: boolean }> = [];
+  if (settings?.dailySchedules) {
+    try {
+      const parsed = JSON.parse(settings.dailySchedules);
+      if (Array.isArray(parsed)) dailySchedules = parsed;
+    } catch {
+      // ignore
+    }
+  }
+
+  const effectiveDates: Date[] = [];
+  const cur = new Date(startDate);
+  while (cur <= endDate) {
+    const utcDay = new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth(), cur.getUTCDate(), 0, 0, 0, 0));
+    const dow = utcDay.getUTCDay();
+    const isoDay = dow === 0 ? 7 : dow;
+    const dayCfg = dailySchedules.find((s) => s.day === isoDay);
+    const isWorkDay = dayCfg
+      ? dayCfg.isActive
+      : workDaysList.includes(isoDay) || (isoDay === 7 && workDaysList.includes(0));
+
+    const dateKey = utcDay.toISOString().slice(0, 10);
+    const isHoliday = holidays.some((h) => {
+      const hStart = new Date(h.date).toISOString().slice(0, 10);
+      const hEnd = h.endDate ? new Date(h.endDate).toISOString().slice(0, 10) : hStart;
+      return dateKey >= hStart && dateKey <= hEnd;
+    });
+
+    if (isWorkDay && !isHoliday) {
+      effectiveDates.push(utcDay);
+    }
+
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+
+  return effectiveDates;
+}
+
+/**
+ * Mengaplikasikan status izin ke AttendanceLog hanya untuk hari kerja efektif dalam rentang
  */
 async function applyPermitToAttendanceLogs(
   tx: any,
@@ -105,12 +187,28 @@ async function applyPermitToAttendanceLogs(
   } else if (data.type === "SICK") {
     targetStatus = "SICK";
   }
-  const datesToProcess: Date[] = [];
-  const cur = new Date(data.startDate);
 
-  while (cur <= data.endDate) {
-    datesToProcess.push(new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth(), cur.getUTCDate(), 0, 0, 0, 0)));
-    cur.setUTCDate(cur.getUTCDate() + 1);
+  let datesToProcess = await resolveEffectivePermitDates(
+    data.madrasahId,
+    data.startDate,
+    data.endDate
+  );
+
+  // Fallback jika rentang hanya 1 hari dan jatuh di hari libur namun tetap disetujui
+  if (datesToProcess.length === 0) {
+    datesToProcess = [
+      new Date(
+        Date.UTC(
+          data.startDate.getUTCFullYear(),
+          data.startDate.getUTCMonth(),
+          data.startDate.getUTCDate(),
+          0,
+          0,
+          0,
+          0
+        )
+      ),
+    ];
   }
 
   for (const d of datesToProcess) {
@@ -180,12 +278,16 @@ export async function countPendingPermits(madrasahId: string): Promise<number> {
 /**
  * Setujui Permohonan Izin (Approve)
  */
-export async function approvePermit(madrasahId: string, permitId: string, adminUserId: string) {
+export async function approvePermit(
+  madrasahId: string | null,
+  permitId: string,
+  adminUserId: string
+) {
   return await prisma.$transaction(async (tx) => {
     const permit = await tx.permitRequest.findFirst({
       where: {
         id: permitId,
-        madrasahId,
+        ...(madrasahId ? { madrasahId } : {}),
       },
     });
 
@@ -210,9 +312,9 @@ export async function approvePermit(madrasahId: string, permitId: string, adminU
       },
     });
 
-    // Terapkan ke tabel presensi (AttendanceLog)
+    // Terapkan ke tabel presensi (AttendanceLog) sesuai madrasah pemilik izin
     await applyPermitToAttendanceLogs(tx, {
-      madrasahId,
+      madrasahId: permit.madrasahId,
       userId: permit.userId,
       type: permit.type,
       startDate: permit.startDate,
@@ -229,7 +331,7 @@ export async function approvePermit(madrasahId: string, permitId: string, adminU
  * Tolak Permohonan Izin (Reject)
  */
 export async function rejectPermit(
-  madrasahId: string,
+  madrasahId: string | null,
   permitId: string,
   adminUserId: string,
   rejectionReason: string
@@ -238,7 +340,7 @@ export async function rejectPermit(
     const permit = await tx.permitRequest.findFirst({
       where: {
         id: permitId,
-        madrasahId,
+        ...(madrasahId ? { madrasahId } : {}),
       },
     });
 
@@ -288,6 +390,32 @@ export async function getTeacherPermits(userId: string, limit = 20) {
     },
     take: limit,
   });
+}
+
+/**
+ * Batalkan permohonan izin oleh guru sendiri (hanya untuk status PENDING)
+ */
+export async function cancelTeacherPermit(userId: string, permitId: string) {
+  const permit = await prisma.permitRequest.findFirst({
+    where: {
+      id: permitId,
+      userId,
+    },
+  });
+
+  if (!permit) {
+    throw new Error("Permohonan izin tidak ditemukan.");
+  }
+
+  if (permit.status !== "PENDING") {
+    throw new Error("Hanya permohonan berstatus Menunggu (PENDING) yang dapat dibatalkan.");
+  }
+
+  await prisma.permitRequest.delete({
+    where: { id: permit.id },
+  });
+
+  return { success: true };
 }
 
 /**

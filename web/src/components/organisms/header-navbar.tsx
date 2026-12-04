@@ -37,6 +37,16 @@ import {
 } from "@/server/actions/permit.actions";
 import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
 
+function escapeHtml(raw?: string | null): string {
+  if (!raw) return "";
+  return String(raw)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 interface HeaderNavbarProps {
   madrasahName?: string;
   nsm?: string;
@@ -98,9 +108,12 @@ export function HeaderNavbar({
   }, []);
 
   const handleApprovePermit = (permit: any) => {
+    const typeLabel =
+      permit.type === "DUTY" ? "Dinas Luar" : permit.type === "SICK" ? "Sakit" : "Izin";
+    const safeName = escapeHtml(permit.user?.name || "Guru");
     Swal.fire({
       title: "Setujui Izin?",
-      html: `Apakah Anda yakin ingin menyetujui permohonan <b>${permit.type === "SICK" ? "Sakit" : "Izin"}</b> untuk <b>${permit.user?.name}</b> (${permit.totalDays} hari)?`,
+      html: `Apakah Anda yakin ingin menyetujui permohonan <b>${typeLabel}</b> untuk <b>${safeName}</b> (${Number(permit.totalDays) || 1} hari)?`,
       icon: "question",
       showCancelButton: true,
       confirmButtonText: "Ya, Setujui",
@@ -131,9 +144,10 @@ export function HeaderNavbar({
   };
 
   const handleRejectPermit = (permit: any) => {
+    const safeName = escapeHtml(permit.user?.name || "Guru");
     Swal.fire({
       title: "Tolak Permohonan Izin?",
-      html: `Tuliskan alasan penolakan permohonan untuk <b>${permit.user?.name}</b>:`,
+      html: `Tuliskan alasan penolakan permohonan untuk <b>${safeName}</b>:`,
       input: "textarea",
       inputPlaceholder: "Contoh: Mohon koordinasikan terlebih dahulu dengan guru piket / lampiran kurang jelas...",
       inputAttributes: {
@@ -174,11 +188,14 @@ export function HeaderNavbar({
   };
 
   const handleViewAttachment = (url: string, teacherName: string) => {
+    const safeName = escapeHtml(teacherName);
+    const isPdf = url.startsWith("data:application/pdf;base64,");
+    const safeSrc = escapeHtml(isPdf ? url : getOptimizedPhotoUrl(url));
     Swal.fire({
-      title: `Lampiran Bukti: ${teacherName}`,
-      html: url.startsWith("data:application/pdf")
-        ? `<embed src="${url}" type="application/pdf" width="100%" height="450px" />`
-        : `<div class="max-h-[70vh] overflow-auto flex justify-center"><img src="${getOptimizedPhotoUrl(url)}" referrerpolicy="no-referrer" class="rounded-xl max-w-full max-h-[60vh] object-contain shadow-md" alt="Bukti Izin" /></div>`,
+      title: `Lampiran Bukti: ${safeName}`,
+      html: isPdf
+        ? `<embed src="${safeSrc}" type="application/pdf" width="100%" height="450px" />`
+        : `<div class="max-h-[70vh] overflow-auto flex justify-center"><img src="${safeSrc}" referrerpolicy="no-referrer" class="rounded-xl max-w-full max-h-[60vh] object-contain shadow-md" alt="Bukti Izin" /></div>`,
       width: "600px",
       confirmButtonText: "Tutup",
       confirmButtonColor: "#059669",
@@ -270,7 +287,7 @@ export function HeaderNavbar({
             <h1 className="font-extrabold text-sm sm:text-base text-foreground tracking-tight truncate">
               {breadcrumb.title}
             </h1>
-            {!isSuperadmin && (
+            {!isSuperadmin && nsm && (
               <span className="hidden lg:inline-flex text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground border border-border">
                 NSM: {nsm}
               </span>
@@ -398,10 +415,12 @@ export function HeaderNavbar({
                           day: "numeric",
                           month: "short",
                         });
-                        const dateRangeStr =
-                          permit.startDate === permit.endDate
-                            ? startDateFormatted
-                            : `${startDateFormatted} - ${endDateFormatted}`;
+                        const isSameDay =
+                          new Date(permit.startDate).toISOString().slice(0, 10) ===
+                          new Date(permit.endDate).toISOString().slice(0, 10);
+                        const dateRangeStr = isSameDay
+                          ? startDateFormatted
+                          : `${startDateFormatted} - ${endDateFormatted}`;
 
                         return (
                           <div

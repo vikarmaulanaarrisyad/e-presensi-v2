@@ -1,10 +1,9 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { 
-  School, 
   LayoutDashboard, 
   Users, 
   MapPin, 
@@ -12,15 +11,15 @@ import {
   LogOut, 
   ShieldCheck,
   Building2,
-  BarChart3,
   Clock,
-  Sparkles,
   Smartphone,
   UserCheck,
   Briefcase,
   BookOpen,
   Fingerprint,
-  ClipboardCheck
+  ClipboardCheck,
+  Menu,
+  X
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { signOut } from "next-auth/react";
@@ -39,9 +38,10 @@ export function Sidebar({
   userRole,
 }: SidebarProps) {
   const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const isSuperadmin = pathname.startsWith("/superadmin");
 
-  const effectiveMadrasahName = madrasahName || (isSuperadmin ? "Pusat Kendali GTK" : "MI Ikhsaniyah Lebeteng");
+  const effectiveMadrasahName = madrasahName || (isSuperadmin ? "Pusat Kendali GTK" : "Madrasah");
   const effectiveUserName = userName || (isSuperadmin ? "Superadministrator" : "Operator Madrasah");
 
   const handleLogout = async () => {
@@ -67,14 +67,10 @@ export function Sidebar({
               badge: "Nasional",
             },
             {
-              title: "Statistik Nasional",
-              href: "/superadmin/analytics",
-              icon: BarChart3,
-            },
-            {
-              title: "Semua Akun Guru",
-              href: "/superadmin/users",
-              icon: Users,
+              title: "Panel Admin Madrasah",
+              href: "/admin",
+              icon: LayoutDashboard,
+              badge: "Monitor",
             },
           ],
         },
@@ -169,32 +165,67 @@ export function Sidebar({
       ];
 
   return (
-    <aside className="w-64 xl:w-72 bg-[#0B1320] text-slate-200 flex flex-col justify-between shrink-0 h-screen sticky top-0 border-r border-slate-800/80 select-none z-40 shadow-xl">
-      {/* Top Section */}
-      <div className="flex flex-col overflow-y-auto">
-        {/* Brand Header */}
-        <div className="p-5 border-b border-slate-800/80 flex items-center gap-3">
-          <div className="size-10 rounded-xl bg-white p-0.5 shadow-md flex items-center justify-center shrink-0 overflow-hidden border border-slate-700/60">
-            <img
-              src="/icons/app-logo.png"
-              alt="Logo E-Presensi GTK"
-              className="size-full object-contain"
-            />
-          </div>
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-extrabold text-sm tracking-tight text-white truncate">
-                E-Presensi GTK
-              </span>
-              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                {isSuperadmin ? "SUPERADMIN" : "MADRASAH"}
-              </span>
+    <>
+      {/* Mobile Sidebar Toggle Button */}
+      <button
+        type="button"
+        onClick={() => setMobileOpen(true)}
+        aria-label="Buka Menu Navigasi"
+        className="lg:hidden fixed bottom-5 left-5 z-50 size-12 rounded-2xl bg-[#0B1320] text-emerald-400 border border-slate-700 shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+      >
+        <Menu className="size-5" />
+      </button>
+
+      {/* Mobile Backdrop */}
+      {mobileOpen && (
+        <div
+          onClick={() => setMobileOpen(false)}
+          className="lg:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-xs"
+        />
+      )}
+
+      <aside
+        className={cn(
+          "w-64 xl:w-72 bg-[#0B1320] text-slate-200 flex flex-col justify-between shrink-0 h-screen border-r border-slate-800/80 select-none z-50 shadow-xl transition-transform duration-200",
+          "fixed top-0 left-0 lg:sticky lg:translate-x-0",
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
+        )}
+      >
+        {/* Top Section */}
+        <div className="flex flex-col overflow-y-auto">
+          {/* Brand Header */}
+          <div className="p-5 border-b border-slate-800/80 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="size-10 rounded-xl bg-white p-0.5 shadow-md flex items-center justify-center shrink-0 overflow-hidden border border-slate-700/60">
+                <img
+                  src="/icons/app-logo.png"
+                  alt="Logo E-Presensi GTK"
+                  className="size-full object-contain"
+                />
+              </div>
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-extrabold text-sm tracking-tight text-white truncate">
+                    E-Presensi GTK
+                  </span>
+                  <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    {isSuperadmin ? "SUPERADMIN" : "MADRASAH"}
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-400 truncate font-medium">
+                  {effectiveMadrasahName}
+                </span>
+              </div>
             </div>
-            <span className="text-[11px] text-slate-400 truncate font-medium">
-              {effectiveMadrasahName}
-            </span>
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              aria-label="Tutup Menu"
+              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="size-4" />
+            </button>
           </div>
-        </div>
 
         {/* Status Indicator Pill */}
         <div className="mx-4 mt-4 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
@@ -226,6 +257,7 @@ export function Sidebar({
                   <Link
                     key={item.href}
                     href={item.href}
+                    onClick={() => setMobileOpen(false)}
                     className={cn(
                       "flex items-center justify-between px-3 py-2.5 rounded-xl text-xs xl:text-sm font-medium transition-all group",
                       isActive
@@ -290,6 +322,7 @@ export function Sidebar({
           <span>Keluar Sesi</span>
         </button>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

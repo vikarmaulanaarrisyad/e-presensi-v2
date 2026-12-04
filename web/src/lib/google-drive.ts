@@ -1,6 +1,7 @@
 import { google } from "googleapis";
 import { Readable } from "stream";
 import { prisma } from "@/lib/prisma";
+import { getWibDateParts } from "@/lib/date-utils";
 import crypto from "crypto";
 
 const OAUTH_STATE_SECRET = process.env.NEXTAUTH_SECRET || "epresensi-drive-oauth-hmac-secret-key-2026";
@@ -222,9 +223,10 @@ export async function uploadAttendancePhotoToDrive({
     stream.push(imageBuffer);
     stream.push(null);
 
-    // 4. Penamaan file rapi: PRESENSI_IN_NamaGuru_2026-10-13_173000.jpg
+    // 4. Penamaan file rapi berbasis waktu WIB: PRESENSI_IN_NamaGuru_2026-10-13_071500.jpg
     const safeTeacherName = teacherName.replace(/[^a-zA-Z0-9]/g, "_").slice(0, 20);
-    const timeStamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+    const wib = getWibDateParts();
+    const timeStamp = `${String(wib.hours).padStart(2, "0")}${String(wib.minutes).padStart(2, "0")}${String(wib.seconds).padStart(2, "0")}`;
     const fileName = `PRESENSI_${type === "CHECK_IN" ? "IN" : "OUT"}_${safeTeacherName}_${dateStr}_${timeStamp}.jpg`;
 
     // 5. Upload ke Google Drive folder madrasah

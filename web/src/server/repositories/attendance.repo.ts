@@ -117,11 +117,17 @@ export async function getMadrasahDashboardData(madrasahId: string) {
     totalTeachers - (presentCount + lateCount + permitCount + sickCount)
   );
 
-  const dayNames = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat"];
+  const includesSaturday =
+    madrasah?.settings?.workDays?.split(",").map((s) => s.trim()).includes("6") ||
+    weeklyLogs.some((l) => new Date(l.date).getUTCDay() === 6);
+  const dayNames = includesSaturday
+    ? ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
+    : ["Senin", "Selasa", "Rabu", "Kamis", "Jumat"];
+
   const weeklyData = dayNames.map((name, idx) => {
     const curDate = new Date(monday);
-    curDate.setDate(monday.getDate() + idx);
-    const curDateStr = `${curDate.getFullYear()}-${String(curDate.getMonth() + 1).padStart(2, "0")}-${String(curDate.getDate()).padStart(2, "0")}`;
+    curDate.setUTCDate(monday.getUTCDate() + idx);
+    const curDateStr = `${curDate.getUTCFullYear()}-${String(curDate.getUTCMonth() + 1).padStart(2, "0")}-${String(curDate.getUTCDate()).padStart(2, "0")}`;
 
     const logsForDay = weeklyLogs.filter((l) => {
       const logDateStr = new Date(l.date).toISOString().split("T")[0];
@@ -282,9 +288,8 @@ export async function getHolidayInfoForDate(
     }
   }
 
-  // Check Sunday (always routine holiday)
-  const dateObj = new Date(year, month - 1, day);
-  const jsDow = dateObj.getDay(); // 0 = Sunday
+  // Check Sunday (always routine holiday) using UTC to avoid server timezone drift
+  const jsDow = startOfDay.getUTCDay(); // 0 = Sunday
   if (jsDow === 0) {
     return {
       isHoliday: true,
@@ -586,11 +591,28 @@ export async function bulkRecordAttendance(input: BulkAttendanceInput) {
     };
   }
 
-  const uniqueTeacherIds = Array.from(new Set(input.teacherIds));
-  const count = uniqueTeacherIds.length;
+  const requestedTeacherIds = Array.from(new Set(input.teacherIds));
   const [year, month, day] = input.dateStr.split("-").map(Number);
   const startOfDay = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-  const endOfDay = new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
+
+  // Strict multi-tenant isolation (IDOR prevention): ONLY process teachers belonging to input.madrasahId
+  const validTeachers = await prisma.user.findMany({
+    where: {
+      id: { in: requestedTeacherIds },
+      madrasahId: input.madrasahId,
+      role: "TEACHER",
+    },
+    select: { id: true },
+  });
+  const uniqueTeacherIds = validTeachers.map((t) => t.id);
+  const count = uniqueTeacherIds.length;
+
+  if (count === 0) {
+    return {
+      success: false as const,
+      error: "Akses ditolak: Tidak ada guru yang valid pada madrasah Anda.",
+    };
+  }
 
   // Fetch madrasah settings to get default coordinates and work hours
   const madrasah = await prisma.madrasah.findUnique({
@@ -608,8 +630,7 @@ export async function bulkRecordAttendance(input: BulkAttendanceInput) {
   const shouldRandomize = input.randomizeTime !== false;
 
   // Resolve day of week to determine default day-specific work hours (1=Senin..7=Minggu)
-  const dateObj = new Date(year, month - 1, day);
-  const jsDow = dateObj.getDay();
+  const jsDow = startOfDay.getUTCDay();
   const dayNum = jsDow === 0 ? 7 : jsDow;
 
   let resolvedStartTime = "07:00";
@@ -733,9 +754,10 @@ export async function bulkRecordAttendance(input: BulkAttendanceInput) {
     finalNotes = null; // Clean empty note for Hadir Tepat Waktu!
   }
 
-  // Find all existing logs for this exact calendar date for the selected teachers
+  // Find all existing logs for this exact calendar date for the selected teachers (scoped to madrasahId)
   const existingLogs = await prisma.attendanceLog.findMany({
     where: {
+      madrasahId: input.madrasahId,
       userId: { in: uniqueTeacherIds },
       date: startOfDay,
     },
@@ -898,5 +920,6 @@ export async function singleRecordAttendance(input: {
     setCheckOut: Boolean(input.checkOutTime),
     notes: input.notes,
     overwriteExisting: true,
+    randomizeTime: false,
   });
 }

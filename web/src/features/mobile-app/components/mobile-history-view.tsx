@@ -1,36 +1,69 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { 
-  Calendar, 
-  Clock, 
-  MapPin, 
-  Camera, 
-  CheckCircle2, 
-  AlertCircle, 
-  ChevronLeft, 
-  ChevronRight, 
-  Sparkles,
+import {
+  Camera,
+  ChevronLeft,
+  ChevronRight,
   RefreshCw,
-  FileText
+  FileText,
+  Calendar,
+  MapPin,
+  X,
+  CalendarCheck2,
 } from "lucide-react";
 import { Badge } from "@/components/atoms/badge";
-import { Button } from "@/components/atoms/button";
 import { getTeacherMonthlyHistoryAction } from "@/server/actions/mobile-attendance.actions";
 import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
+
+interface HistoryLogItem {
+  id: string;
+  date: string;
+  status: string;
+  checkInTime: string | null;
+  checkInDistance: number | null;
+  checkInPhotoUrl: string | null;
+  checkOutTime: string | null;
+  checkOutDistance: number | null;
+  checkOutPhotoUrl: string | null;
+  notes: string | null;
+}
+
+interface HistoryHolidayItem {
+  id: string;
+  name: string;
+  date: string;
+  endDate: string | null;
+  isNational: boolean;
+}
 
 interface MobileHistoryViewProps {
   userId: string;
 }
 
+const MONTH_NAMES = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+];
+
 export function MobileHistoryView({ userId }: MobileHistoryViewProps) {
-  const [selectedMonth, setSelectedMonth] = useState<number>(new Date().getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [historyData, setHistoryData] = useState<{
-    logs: any[];
-    holidays: any[];
+    logs: HistoryLogItem[];
+    holidays: HistoryHolidayItem[];
     stats: {
       present: number;
       late: number;
@@ -43,35 +76,28 @@ export function MobileHistoryView({ userId }: MobileHistoryViewProps) {
 
   const [previewPhoto, setPreviewPhoto] = useState<{ url: string; title: string } | null>(null);
 
-  const [isMounted, setIsMounted] = useState(false);
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
-
-  const monthNames = [
-    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-  ];
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await getTeacherMonthlyHistoryAction(userId, selectedMonth, selectedYear);
       if (res?.success) {
         setHistoryData({
-          logs: res.logs || [],
-          holidays: res.holidays || [],
+          logs: (res.logs || []) as HistoryLogItem[],
+          holidays: (res.holidays || []) as HistoryHolidayItem[],
           stats: res.stats || { present: 0, late: 0, permit: 0, sick: 0, absent: 0, total: 0 },
         });
       }
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [userId, selectedMonth, selectedYear]);
 
   useEffect(() => {
-    fetchHistory();
-  }, [userId, selectedMonth, selectedYear]);
+    const id = window.requestAnimationFrame(() => {
+      void fetchHistory();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [fetchHistory]);
 
   const handlePrevMonth = () => {
     if (selectedMonth === 1) {
@@ -94,6 +120,7 @@ export function MobileHistoryView({ userId }: MobileHistoryViewProps) {
   const formatLogDate = (isoDate: string) => {
     const d = new Date(isoDate);
     return d.toLocaleDateString("id-ID", {
+      timeZone: "UTC",
       weekday: "short",
       day: "numeric",
       month: "short",
@@ -102,218 +129,314 @@ export function MobileHistoryView({ userId }: MobileHistoryViewProps) {
   };
 
   const formatLogTime = (isoTime: string | null) => {
-    if (!isoTime) return "-";
+    if (!isoTime) return "--:--";
     return (
       new Date(isoTime).toLocaleTimeString("id-ID", {
+        timeZone: "Asia/Jakarta",
         hour: "2-digit",
         minute: "2-digit",
+        hour12: false,
       }) + " WIB"
     );
   };
 
+  const getStatusMeta = (status: string) => {
+    switch (status) {
+      case "DUTY":
+        return {
+          label: "Dinas Luar",
+          badgeClass: "bg-indigo-100 text-indigo-800 border-indigo-200",
+          accentClass: "bg-indigo-500",
+        };
+      case "LATE":
+        return {
+          label: "Terlambat",
+          badgeClass: "bg-amber-100 text-amber-800 border-amber-200",
+          accentClass: "bg-amber-500",
+        };
+      case "PRESENT":
+        return {
+          label: "Tepat Waktu",
+          badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
+          accentClass: "bg-emerald-500",
+        };
+      case "PERMIT":
+        return {
+          label: "Izin",
+          badgeClass: "bg-sky-100 text-sky-800 border-sky-200",
+          accentClass: "bg-sky-500",
+        };
+      case "SICK":
+        return {
+          label: "Sakit",
+          badgeClass: "bg-purple-100 text-purple-800 border-purple-200",
+          accentClass: "bg-purple-500",
+        };
+      default:
+        return {
+          label: "Alpa / Tanpa Ket.",
+          badgeClass: "bg-rose-100 text-rose-800 border-rose-200",
+          accentClass: "bg-rose-500",
+        };
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-4 pb-20">
-      {/* 1. Month Navigation Header (Flutter Cupertino Style) */}
-      <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm flex items-center justify-between">
-        <button
-          onClick={handlePrevMonth}
-          className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300 transition-colors"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
+    <div className="flex flex-col gap-5 font-sans">
+      {/* ── 1. EXECUTIVE MONTH NAVIGATION & SUMMARY HERO ── */}
+      <section className="relative rounded-[26px] bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#047857] text-white p-5 sm:p-6 shadow-[0_20px_50px_-18px_rgba(2,44,34,0.4)] overflow-hidden">
+        <div
+          className="absolute inset-0 opacity-[0.09] pointer-events-none"
+          style={{
+            backgroundImage: "radial-gradient(#fde68a 1px, transparent 1px)",
+            backgroundSize: "22px 22px",
+          }}
+        />
+        <div className="absolute -top-20 -right-20 size-52 rounded-full bg-emerald-300/20 blur-3xl pointer-events-none" />
 
-        <div className="text-center">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            {monthNames[selectedMonth - 1]} {selectedYear}
-          </h3>
-          <p className="text-[10px] text-slate-400">Rekapitulasi Kehadiran Bulanan</p>
+        <div className="relative z-10 flex flex-col gap-5">
+          {/* Month Switcher Row */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handlePrevMonth}
+              aria-label="Bulan Sebelumnya"
+              className="size-10 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition-all active:scale-95 cursor-pointer"
+            >
+              <ChevronLeft className="size-5" />
+            </button>
+
+            <div className="text-center">
+              <div className="inline-flex items-center gap-1.5 text-[11px] text-emerald-200 font-semibold">
+                <CalendarCheck2 className="size-3.5 text-amber-300" />
+                <span>Rekapitulasi Kehadiran</span>
+              </div>
+              <h3 className="text-lg sm:text-xl font-extrabold text-white tracking-tight mt-0.5">
+                {MONTH_NAMES[selectedMonth - 1]} {selectedYear}
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleNextMonth}
+              aria-label="Bulan Berikutnya"
+              className="size-10 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition-all active:scale-95 cursor-pointer"
+            >
+              <ChevronRight className="size-5" />
+            </button>
+          </div>
+
+          {/* 5 Glass Stat Chips */}
+          {historyData && (
+            <div className="grid grid-cols-5 gap-2">
+              {[
+                { label: "Hadir", val: historyData.stats.present, tone: "text-emerald-200" },
+                { label: "Telat", val: historyData.stats.late, tone: "text-amber-200" },
+                { label: "Izin", val: historyData.stats.permit, tone: "text-sky-200" },
+                { label: "Sakit", val: historyData.stats.sick, tone: "text-purple-200" },
+                { label: "Alpa", val: historyData.stats.absent, tone: "text-rose-200" },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-2xl bg-white/[0.09] border border-white/12 p-2.5 text-center backdrop-blur-xs"
+                >
+                  <span className={`text-[10px] font-bold block ${stat.tone}`}>{stat.label}</span>
+                  <span className="text-base sm:text-lg font-extrabold font-mono text-white block mt-0.5">
+                    {stat.val}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
+      </section>
 
-        <button
-          onClick={handleNextMonth}
-          className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300 transition-colors"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* 2. Monthly Summary Stat Chips */}
-      {historyData && (
-        <div className="grid grid-cols-4 gap-2">
-          <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/60 dark:border-emerald-800/60 p-2.5 text-center">
-            <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-300 block">Hadir</span>
-            <span className="text-base font-bold font-mono text-emerald-800 dark:text-emerald-200">
-              {historyData.stats.present}
-            </span>
+      {/* ── 2. HOLIDAYS BANNER ── */}
+      {historyData && historyData.holidays.length > 0 && (
+        <div className="rounded-2xl bg-amber-50/90 border border-amber-200/90 p-3.5 flex flex-col gap-2 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
+            <Calendar className="size-4 text-amber-700" />
+            <span>Hari Libur Bulan Ini ({historyData.holidays.length})</span>
           </div>
-
-          <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/60 p-2.5 text-center">
-            <span className="text-[10px] font-medium text-amber-700 dark:text-amber-300 block">Telat</span>
-            <span className="text-base font-bold font-mono text-amber-800 dark:text-amber-200">
-              {historyData.stats.late}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200/60 dark:border-blue-800/60 p-2.5 text-center">
-            <span className="text-[10px] font-medium text-blue-700 dark:text-blue-300 block">Izin</span>
-            <span className="text-base font-bold font-mono text-blue-800 dark:text-blue-200">
-              {historyData.stats.permit}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/60 p-2.5 text-center">
-            <span className="text-[10px] font-medium text-purple-700 dark:text-purple-300 block">Sakit</span>
-            <span className="text-base font-bold font-mono text-purple-800 dark:text-purple-200">
-              {historyData.stats.sick}
-            </span>
+          <div className="flex flex-wrap gap-1.5">
+            {historyData.holidays.map((h) => (
+              <span
+                key={h.id}
+                className="text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-white border border-amber-200 text-amber-900"
+              >
+                {formatLogDate(h.date)} &bull; {h.name}
+              </span>
+            ))}
           </div>
         </div>
       )}
 
-      {/* 3. Daily Attendance List (Flutter ListView) */}
-      <div className="flex flex-col gap-2.5">
+      {/* ── 3. DAILY ATTENDANCE LIST ── */}
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-            Daftar Catatan Harian
+          <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+            Catatan Harian ({historyData?.logs.length ?? 0})
           </span>
           <button
+            type="button"
             onClick={fetchHistory}
-            className="text-[11px] text-emerald-600 hover:underline flex items-center gap-1"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 text-[11px] text-emerald-800 font-bold transition-colors cursor-pointer"
           >
-            <RefreshCw className={`w-3 h-3 ${isLoading ? "animate-spin" : ""}`} />
-            Perbarui
+            <RefreshCw className={`size-3.5 ${isLoading ? "animate-spin" : ""}`} />
+            <span>Perbarui</span>
           </button>
         </div>
 
         {isLoading ? (
-          <div className="p-8 text-center text-slate-400 flex flex-col items-center gap-2">
-            <RefreshCw className="w-5 h-5 animate-spin text-emerald-600" />
-            <span className="text-xs">Memuat riwayat kehadiran...</span>
+          <div className="py-14 text-center text-slate-400 flex flex-col items-center gap-2.5">
+            <RefreshCw className="size-6 animate-spin text-emerald-600" />
+            <span className="text-xs font-medium">Memuat riwayat kehadiran...</span>
           </div>
-        ) : historyData?.logs.length === 0 ? (
-          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center flex flex-col items-center gap-2">
-            <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
-              <FileText className="w-6 h-6" />
+        ) : !historyData || historyData.logs.length === 0 ? (
+          <div className="rounded-[24px] bg-white border border-dashed border-slate-300 p-10 text-center flex flex-col items-center gap-2.5">
+            <div className="size-14 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400">
+              <FileText className="size-7" />
             </div>
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              Belum ada data kehadiran di bulan {monthNames[selectedMonth - 1]} {selectedYear}.
+            <p className="text-sm font-bold text-slate-800">Belum Ada Catatan Kehadiran</p>
+            <p className="text-xs text-slate-500 max-w-xs">
+              Data presensi untuk bulan {MONTH_NAMES[selectedMonth - 1]} {selectedYear} belum
+              tersedia.
             </p>
           </div>
         ) : (
-          historyData?.logs.map((log) => {
-            const isLate = log.status === "LATE";
-            const isPresent = log.status === "PRESENT";
-            const isDuty = log.status === "DUTY";
-            const isPermit = log.status === "PERMIT";
-            const isSick = log.status === "SICK";
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {historyData.logs.map((log) => {
+              const meta = getStatusMeta(log.status);
 
-            return (
-              <div
-                key={log.id}
-                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 shadow-sm flex flex-col gap-2 hover:border-emerald-300 transition-colors"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              return (
+                <div
+                  key={log.id}
+                  className="relative rounded-[22px] bg-white border border-slate-200/80 p-4 shadow-[0_10px_28px_-16px_rgba(2,44,34,0.1)] flex flex-col gap-3 hover:border-emerald-300 transition-all overflow-hidden"
+                >
+                  <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${meta.accentClass}`} />
+
+                  <div className="pl-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-extrabold text-slate-900">
                       {formatLogDate(log.date)}
                     </span>
+                    <Badge className={`text-[10px] px-2.5 py-0.5 font-bold ${meta.badgeClass}`}>
+                      {meta.label}
+                    </Badge>
                   </div>
 
-                  <Badge className={`text-[9px] px-2 py-0.5 font-semibold ${
-                    isDuty
-                      ? "bg-indigo-100 text-indigo-800 border-indigo-200"
-                      : isLate
-                      ? "bg-amber-100 text-amber-800 border-amber-200"
-                      : isPresent
-                      ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-                      : isPermit
-                      ? "bg-blue-100 text-blue-800 border-blue-200"
-                      : "bg-purple-100 text-purple-800 border-purple-200"
-                  }`}>
-                    {isDuty ? "Dinas Luar" : isLate ? "Terlambat" : isPresent ? "Tepat Waktu" : isPermit ? "Izin" : "Sakit"}
-                  </Badge>
-                </div>
-
-                {/* Clock-in and Clock-out times */}
-                <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-slate-800/40 rounded-xl p-2.5 text-[11px] border border-slate-100 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-400 block text-[10px]">Masuk:</span>
-                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                      {formatLogTime(log.checkInTime)}
-                    </span>
-                    {log.checkInDistance && (
-                      <span className="text-[10px] text-slate-400 block">
-                        ({log.checkInDistance.toFixed(1)}m)
+                  <div className="ml-1.5 grid grid-cols-2 gap-2.5 bg-slate-50 rounded-2xl p-3 text-xs border border-slate-200/70">
+                    <div>
+                      <span className="text-slate-400 block text-[10px] font-semibold uppercase tracking-wide">
+                        Masuk
                       </span>
-                    )}
-                  </div>
-
-                  <div>
-                    <span className="text-slate-400 block text-[10px]">Pulang:</span>
-                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                      {formatLogTime(log.checkOutTime)}
-                    </span>
-                    {log.checkOutDistance && (
-                      <span className="text-[10px] text-slate-400 block">
-                        ({log.checkOutDistance.toFixed(1)}m)
+                      <span className="font-mono font-extrabold text-slate-900 text-[13px] block mt-0.5">
+                        {formatLogTime(log.checkInTime)}
                       </span>
-                    )}
+                      {log.checkInDistance != null && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 mt-0.5">
+                          <MapPin className="size-2.5 text-emerald-600" />
+                          {log.checkInDistance.toFixed(1)}m
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="border-l border-slate-200/80 pl-2.5">
+                      <span className="text-slate-400 block text-[10px] font-semibold uppercase tracking-wide">
+                        Pulang
+                      </span>
+                      <span className="font-mono font-extrabold text-slate-900 text-[13px] block mt-0.5">
+                        {formatLogTime(log.checkOutTime)}
+                      </span>
+                      {log.checkOutDistance != null && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 mt-0.5">
+                          <MapPin className="size-2.5 text-slate-500" />
+                          {log.checkOutDistance.toFixed(1)}m
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Notes & Photo Preview Pills */}
+                  <div className="pl-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100">
+                    <span className="text-slate-500 italic truncate max-w-[180px]">
+                      {log.notes || "Tanpa catatan"}
+                    </span>
+
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      {log.checkInPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhoto({
+                              url: log.checkInPhotoUrl!,
+                              title: `Selfie Masuk - ${formatLogDate(log.date)}`,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/70 inline-flex items-center gap-1 font-bold transition-colors cursor-pointer"
+                        >
+                          <Camera className="size-3" />
+                          <span>Masuk</span>
+                        </button>
+                      )}
+
+                      {log.checkOutPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhoto({
+                              url: log.checkOutPhotoUrl!,
+                              title: `Selfie Pulang - ${formatLogDate(log.date)}`,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 inline-flex items-center gap-1 font-bold transition-colors cursor-pointer"
+                        >
+                          <Camera className="size-3" />
+                          <span>Pulang</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-
-                {/* Photo Preview Thumbnail & Notes */}
-                <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100 dark:border-slate-800">
-                  <span className="text-slate-500 italic truncate max-w-[200px]">
-                    {log.notes || "-"}
-                  </span>
-
-                  {log.checkInPhotoUrl && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewPhoto({
-                          url: log.checkInPhotoUrl,
-                          title: `Selfie - ${formatLogDate(log.date)}`,
-                        })
-                      }
-                      className="text-emerald-600 hover:underline flex items-center gap-1 font-medium"
-                    >
-                      <Camera className="w-3 h-3" />
-                      Foto Selfie
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
 
       {/* Photo Preview Modal */}
-      {isMounted && previewPhoto && createPortal(
-        <div className="fixed inset-0 z-[999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-sm w-full p-4 flex flex-col gap-3 shadow-2xl">
-            <div className="flex items-center justify-between text-white">
-              <h4 className="text-xs font-bold">{previewPhoto.title}</h4>
-              <button
-                onClick={() => setPreviewPhoto(null)}
-                className="w-7 h-7 rounded-full bg-slate-800 flex items-center justify-center hover:bg-slate-700 text-slate-300"
-              >
-                ✕
-              </button>
+      {typeof document !== "undefined" &&
+        previewPhoto &&
+        createPortal(
+          <div
+            onClick={() => setPreviewPhoto(null)}
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-900 border border-white/15 rounded-3xl max-w-md w-full p-4 flex flex-col gap-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between text-white">
+                <h4 className="text-xs font-bold">{previewPhoto.title}</h4>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPhoto(null)}
+                  aria-label="Tutup"
+                  className="size-7 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 text-white cursor-pointer"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={getOptimizedPhotoUrl(previewPhoto.url)}
+                alt="Bukti Selfie"
+                referrerPolicy="no-referrer"
+                className="w-full h-auto max-h-[75vh] object-contain rounded-2xl border border-white/10"
+              />
             </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={getOptimizedPhotoUrl(previewPhoto.url)}
-              alt="Bukti Selfie"
-              referrerPolicy="no-referrer"
-              className="w-full h-auto rounded-2xl border border-slate-800"
-            />
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

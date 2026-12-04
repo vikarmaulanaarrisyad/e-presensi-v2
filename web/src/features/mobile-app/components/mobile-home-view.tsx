@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import {
@@ -8,7 +8,6 @@ import {
   Camera,
   CheckCircle2,
   Lock,
-  MapPin,
   Fingerprint,
   BarChart3,
   Megaphone,
@@ -19,111 +18,58 @@ import {
   Info,
   Clock,
   FileText,
-  ArrowLeftRight,
-  NotepadText,
   BadgeCheck,
   Loader2,
   CalendarDays,
-  Calendar,
+  BookOpen,
+  MapPin,
+  Sparkles,
+  CalendarClock,
   X,
-  Check,
-  BookOpen
 } from "lucide-react";
 import { MobileCameraModal } from "./mobile-camera-modal";
 import { calculateDistanceMeters } from "@/lib/geo";
-import {
-  recordMobileAttendanceAction,
-  getTeacherAttendanceForDateAction
-} from "@/server/actions/mobile-attendance.actions";
-import { swalSuccess, swalError, swalLoading, swalClose } from "@/lib/swal";
+import { recordMobileAttendanceAction } from "@/server/actions/mobile-attendance.actions";
+import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
+import { swalSuccess, swalError, swalLoading, swalClose, swalConfirm } from "@/lib/swal";
+import type { MobileShellData } from "./mobile-app-shell";
 
 interface MobileHomeViewProps {
-  data: {
-    teacher: {
-      id: string;
-      name: string;
-      nip: string;
-      email: string;
-      phone: string;
-      avatarUrl?: string | null;
-      madrasahName: string;
-      madrasahAddress: string;
-    };
-    settings: {
-      latitude: number;
-      longitude: number;
-      radiusMeters: number;
-      workStartTime: string;
-      lateThreshold: string;
-      workEndTime: string;
-      requireSelfie: boolean;
-      allowBackdatedAttendance?: boolean;
-    };
-    todayLog?: {
-      id: string;
-      status: string;
-      checkInTime: string | null;
-      checkInDistance: number | null;
-      checkInPhotoUrl: string | null;
-      checkInLat?: number | null;
-      checkInLng?: number | null;
-      checkOutTime: string | null;
-      checkOutDistance: number | null;
-      checkOutPhotoUrl: string | null;
-      notes?: string | null;
-    } | null;
-    holiday?: {
-      name: string;
-      isNational: boolean;
-      description?: string | null;
-    } | null;
-    isWeekend?: boolean;
-    monthlyStats?: {
-      presentMonth: number;
-      lateMonth: number;
-      permitMonth: number;
-      sickMonth: number;
-      absentMonth: number;
-      totalMonth: number;
-      totalWorkHours: string;
-      disciplineRate: number;
-    };
-  };
+  data: MobileShellData;
   onRefresh: () => void;
-  onOpenHistoryTab: () => void;
-  onOpenJournalTab?: () => void;
+  onOpenPermitTab: () => void;
+}
+
+function getWibHour(): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 7);
+  return isNaN(h) ? 7 : h;
 }
 
 function getGreeting(): string {
-  const h = new Date().getHours();
+  const h = getWibHour();
   if (h < 10) return "Selamat Pagi";
   if (h < 15) return "Selamat Siang";
   if (h < 18) return "Selamat Sore";
   return "Selamat Malam";
 }
 
-function getGreetingEmoji(name: string): string {
-  const h = new Date().getHours();
-  if (h < 10) return "👋";
-  if (h < 15) return "☀️";
-  if (h < 18) return "🌤️";
-  return "🌙";
-}
-
-export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJournalTab }: MobileHomeViewProps) {
+export function MobileHomeView({ data, onRefresh, onOpenPermitTab }: MobileHomeViewProps) {
   const router = useRouter();
-  const { teacher, settings, todayLog, holiday, monthlyStats } = data;
+  const { teacher, settings, todayLog, holiday, isWeekend, monthlyStats } = data;
 
-  // Clock state
   const [timeStr, setTimeStr] = useState<string>("");
   const [dateStr, setDateStr] = useState<string>("");
   const [imgError, setImgError] = useState(false);
 
-  // Geolocation State
-  const [isSimulatedAtSchool, setIsSimulatedAtSchool] = useState<boolean>(true);
-  const [currentLat, setCurrentLat] = useState<number>(settings.latitude);
-  const [currentLng, setCurrentLng] = useState<number>(settings.longitude);
-  const [distanceMeters, setDistanceMeters] = useState<number>(18);
+  // Real Geolocation State
+  const [currentLat, setCurrentLat] = useState<number | null>(null);
+  const [currentLng, setCurrentLng] = useState<number | null>(null);
+  const [distanceMeters, setDistanceMeters] = useState<number | null>(null);
   const [isGpsLoading, setIsGpsLoading] = useState<boolean>(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
@@ -131,21 +77,16 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraType, setCameraType] = useState<"CHECK_IN" | "CHECK_OUT">("CHECK_IN");
 
-  // Photo preview
+  // Photo preview modal
   const [previewPhoto, setPreviewPhoto] = useState<{ url: string; title: string } | null>(null);
 
-  // Portal mount check
-  const [isMounted, setIsMounted] = useState(false);
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
-
-  // Clock ticker
+  // Live WIB Clock
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
       setTimeStr(
         now.toLocaleTimeString("id-ID", {
+          timeZone: "Asia/Jakarta",
           hour: "2-digit",
           minute: "2-digit",
           second: "2-digit",
@@ -154,6 +95,7 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
       );
       setDateStr(
         now.toLocaleDateString("id-ID", {
+          timeZone: "Asia/Jakarta",
           weekday: "long",
           day: "numeric",
           month: "long",
@@ -166,58 +108,74 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
     return () => clearInterval(interval);
   }, []);
 
-  // Update distance
-  useEffect(() => {
-    const dist = calculateDistanceMeters(
-      currentLat,
-      currentLng,
-      settings.latitude,
-      settings.longitude
-    );
-    setDistanceMeters(dist);
-  }, [currentLat, currentLng, settings.latitude, settings.longitude]);
-
-  const requestRealGps = () => {
-    if (!navigator.geolocation) {
-      setGpsError("GPS tidak didukung pada browser ini.");
+  const requestRealGps = useCallback(() => {
+    if (typeof window === "undefined" || !navigator.geolocation) {
+      setGpsError(
+        "GPS tidak didukung pada browser ini. Gunakan perangkat dengan layanan lokasi aktif."
+      );
       return;
     }
     setIsGpsLoading(true);
     setGpsError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
         setIsGpsLoading(false);
-        setIsSimulatedAtSchool(false);
-        setCurrentLat(pos.coords.latitude);
-        setCurrentLng(pos.coords.longitude);
+        setCurrentLat(lat);
+        setCurrentLng(lng);
+        setDistanceMeters(
+          calculateDistanceMeters(lat, lng, settings.latitude, settings.longitude)
+        );
+        setGpsError(null);
       },
-      () => {
+      (err) => {
         setIsGpsLoading(false);
-        setGpsError("Izin lokasi belum diberikan. Menggunakan koordinat presisi madrasah.");
-        setIsSimulatedAtSchool(true);
-        setCurrentLat(settings.latitude);
-        setCurrentLng(settings.longitude);
+        setCurrentLat(null);
+        setCurrentLng(null);
+        setDistanceMeters(null);
+        if (err.code === 1) {
+          setGpsError(
+            "Izin lokasi GPS ditolak. Aktifkan izin lokasi browser/HP lalu tekan tombol Perbarui GPS."
+          );
+        } else if (err.code === 3) {
+          setGpsError(
+            "Waktu tunggu sinyal GPS habis. Pastikan GPS aktif dan coba tekan Perbarui GPS."
+          );
+        } else {
+          setGpsError(
+            "Lokasi GPS belum dapat dideteksi. Pastikan layanan lokasi perangkat aktif."
+          );
+        }
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
-  };
+  }, [settings.latitude, settings.longitude]);
 
-  const handleToggleSimulation = () => {
-    if (isSimulatedAtSchool) {
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
       requestRealGps();
-    } else {
-      setIsSimulatedAtSchool(true);
-      setCurrentLat(settings.latitude + 0.00008);
-      setCurrentLng(settings.longitude + 0.00005);
-      setGpsError(null);
-    }
-  };
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [requestRealGps]);
 
-  const isInsideRadius = distanceMeters <= (settings.radiusMeters + 15);
+  const hasValidGps = currentLat !== null && currentLng !== null && distanceMeters !== null;
+  const isInsideRadius = hasValidGps && distanceMeters <= settings.radiusMeters + 15;
   const hasCheckedIn = !!todayLog?.checkInTime;
   const hasCheckedOut = !!todayLog?.checkOutTime;
 
+  const isOffDay = Boolean(holiday) || Boolean(isWeekend);
+  const dayBadgeLabel = holiday ? "Hari Libur" : isWeekend ? "Akhir Pekan" : "Hari Kerja";
+  const disciplineRate = monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0);
+
   const handleSubmitDirect = async (type: "CHECK_IN" | "CHECK_OUT") => {
+    if (!hasValidGps || currentLat === null || currentLng === null || distanceMeters === null) {
+      swalError(
+        "Lokasi GPS Belum Terdeteksi",
+        "Aktifkan GPS perangkat Anda lalu tekan tombol Perbarui GPS terlebih dahulu."
+      );
+      return;
+    }
     swalLoading(
       type === "CHECK_IN" ? "Merekam Presensi Masuk..." : "Merekam Presensi Pulang...",
       "Memverifikasi koordinat GPS dan mencatat kehadiran Anda..."
@@ -242,13 +200,25 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
         2200
       );
       onRefresh();
-    } catch (err: any) {
+    } catch (err: unknown) {
       swalClose();
-      swalError("Kesalahan Sistem", err.message || "Gagal menghubungkan ke server.");
+      swalError(
+        "Kesalahan Sistem",
+        err instanceof Error ? err.message : "Gagal menghubungkan ke server."
+      );
     }
   };
 
-  const handleStartAttendance = (type: "CHECK_IN" | "CHECK_OUT") => {
+  const handleStartAttendance = async (type: "CHECK_IN" | "CHECK_OUT") => {
+    if (!hasValidGps || distanceMeters === null) {
+      swalError(
+        "GPS Belum Aktif",
+        "Lokasi perangkat belum terdeteksi. Silakan izinkan akses lokasi GPS lalu tekan 'Perbarui GPS'."
+      );
+      requestRealGps();
+      return;
+    }
+
     if (!isInsideRadius) {
       swalError(
         "Di Luar Radius Madrasah",
@@ -257,10 +227,26 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
       return;
     }
 
+    if (type === "CHECK_OUT" && settings.workEndTime) {
+      const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const nowMins = wibNow.getUTCHours() * 60 + wibNow.getUTCMinutes();
+      const [endH, endM] = settings.workEndTime.split(":").map(Number);
+      const endMins = endH * 60 + endM;
+
+      if (!isNaN(endMins) && nowMins < endMins - 15) {
+        const confirmed = await swalConfirm(
+          "Presensi Pulang Lebih Awal?",
+          `Jadwal jam pulang hari ini adalah ${settings.workEndTime} WIB. Anda akan tercatat pulang lebih awal. Lanjutkan presensi pulang sekarang?`,
+          "Ya, Lanjutkan Pulang",
+          "Batal"
+        );
+        if (!confirmed) return;
+      }
+    }
+
     if (!settings.requireSelfie) {
-      // Foto wajah dinonaktifkan di admin: Guru cukup klik absen maka langsung absen tanpa membuka kamera!
       setCameraType(type);
-      handleSubmitDirect(type);
+      await handleSubmitDirect(type);
       return;
     }
 
@@ -269,7 +255,17 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
   };
 
   const handleSubmitAttendance = async (photoBase64: string, notes?: string) => {
-    swalLoading("Merekam Presensi...", "Memverifikasi koordinat GPS dan menyimpan foto ke server...");
+    if (!hasValidGps || currentLat === null || currentLng === null || distanceMeters === null) {
+      swalError(
+        "Lokasi GPS Tidak Valid",
+        "Koordinat GPS tidak tersedia. Muat ulang GPS dan coba kembali."
+      );
+      return;
+    }
+    swalLoading(
+      "Merekam Presensi...",
+      "Memverifikasi koordinat GPS dan menyimpan foto ke server..."
+    );
     try {
       const res = await recordMobileAttendanceAction({
         userId: teacher.id,
@@ -291,581 +287,707 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
         2200
       );
       onRefresh();
-    } catch (err: any) {
+    } catch (err: unknown) {
       swalClose();
-      swalError("Kesalahan Sistem", err.message || "Gagal menghubungkan ke server.");
+      swalError(
+        "Kesalahan Sistem",
+        err instanceof Error ? err.message : "Gagal menghubungkan ke server."
+      );
     }
   };
 
-
+  const formatWibShort = (iso: string) =>
+    new Date(iso).toLocaleTimeString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
 
   return (
-    <div
-      className="flex flex-col gap-[12px] pb-6"
-      style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
-    >
-      {/* ── 1. PROFILE HERO CARD ── */}
-      <div className="bg-white rounded-xl p-4 shadow-sm relative overflow-hidden flex flex-col gap-3">
-        {/* Header row */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {/* Avatar */}
-            <div className="relative shrink-0">
-              {teacher.avatarUrl && !imgError ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={teacher.avatarUrl}
-                  alt="Foto Profil"
-                  className="w-16 h-16 rounded-full object-cover shadow-sm ring-2 ring-[#dde1ff]"
-                  onError={() => setImgError(true)}
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-full bg-[#1e40af] flex items-center justify-center text-white font-bold text-2xl shadow-sm ring-2 ring-[#dde1ff]">
-                  {teacher.name.charAt(0)}
-                </div>
-              )}
-              {/* Online dot */}
-              <div className="absolute bottom-0 right-0 w-4 h-4 bg-[#006c4a] rounded-full ring-2 ring-white flex items-center justify-center">
-                <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
-                  <path d="M1.5 4L3 5.5L6.5 2" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </div>
-            </div>
+    <div className="flex flex-col gap-5 font-sans">
+      {/* ================================================================= */}
+      {/* 1. EXECUTIVE HERO COMMAND BANNER                                  */}
+      {/* ================================================================= */}
+      <section className="relative rounded-[26px] bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#047857] text-white p-5 sm:p-6 shadow-[0_20px_50px_-18px_rgba(2,44,34,0.45)] overflow-hidden">
+        {/* Architectural Dot Pattern & Ambient Orbs */}
+        <div
+          className="absolute inset-0 opacity-[0.09] pointer-events-none"
+          style={{
+            backgroundImage: "radial-gradient(#fde68a 1px, transparent 1px)",
+            backgroundSize: "22px 22px",
+          }}
+        />
+        <div className="absolute -top-24 -right-24 size-64 rounded-full bg-emerald-300/20 blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -left-16 size-64 rounded-full bg-amber-300/15 blur-3xl pointer-events-none" />
 
-            {/* Name / role */}
-            <div className="flex flex-col min-w-0">
-              <span className="text-[12px] text-[#444653] font-medium">
-                {getGreeting()} {getGreetingEmoji(teacher.name)}
-              </span>
-              <h2 className="text-[16px] font-bold text-[#0b1c30] truncate leading-snug">
-                {teacher.name}
-              </h2>
-              <p className="text-[12px] text-[#444653] truncate">
-                Guru • {teacher.madrasahName}
-              </p>
-            </div>
-          </div>
-
-          {/* Refresh button */}
-          <button
-            onClick={onRefresh}
-            className="w-10 h-10 rounded-full bg-[#eff4ff] hover:bg-[#dce9ff] active:scale-95 transition-all flex items-center justify-center text-[#00288e] shrink-0"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* NIP chip + status */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#e5eeff]">
-          <div className="flex items-center gap-1.5 bg-[#eff4ff] px-2.5 py-1 rounded-full">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#444653" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>
-            </svg>
-            <span className="text-[11px] font-semibold text-[#444653] tracking-wide font-mono">
-              NIP: {teacher.nip}
-            </span>
-          </div>
-
-          {hasCheckedIn ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#82f5c1]/40 text-[#006c4a] text-[11px] font-bold shadow-sm border border-[#82f5c1]/40">
-              <span className="w-2 h-2 rounded-full bg-[#006c4a] animate-pulse" />
-              Sudah Presensi Masuk
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ffdcc3] text-[#532a00] text-[11px] font-bold shadow-sm">
-              <span className="w-2 h-2 rounded-full bg-[#532a00] animate-pulse" />
-              Belum Presensi Datang
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* ── 2. LIVE CLOCK CARD ── */}
-      <div className="w-full bg-gradient-to-br from-[#1e40af] to-[#00288e] text-white rounded-xl p-4 shadow-md relative overflow-hidden">
-        {/* Glow */}
-        <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-white/10 blur-xl pointer-events-none" />
-
-        <div className="flex items-center justify-between z-10 relative mb-1">
-          <div className="flex items-center gap-1.5 text-[#dde1ff]">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
-            </svg>
-            <span className="text-[12px] font-semibold">{dateStr}</span>
-          </div>
-          <div className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 text-[#dde1ff] text-[11px] font-semibold">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
-            </svg>
-            <span>NTP Presisi Aktif</span>
-          </div>
-        </div>
-
-        <div className="flex items-baseline justify-between z-10 relative mt-1">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[32px] font-extrabold tracking-tight leading-none font-mono">
-              {timeStr || "07:00:00"}
-            </span>
-            <span className="text-[12px] text-[#dde1ff] font-semibold">WIB</span>
-          </div>
-          <div className="flex flex-col items-end text-[#b8c4ff]/90 text-right">
-            <span className="text-[11px]">Batas Terlambat</span>
-            <span className="text-[14px] font-bold text-white">{settings.lateThreshold} WIB</span>
-          </div>
-        </div>
-
-        <div className="mt-3 pt-2 border-t border-white/15 z-10 relative flex items-center justify-between text-[#dde1ff] text-[11px] font-medium">
-          <span>
-            Masuk: <strong className="text-white">{settings.workStartTime} WIB</strong>
-            {" "}•{" "}
-            Pulang: <strong className="text-white">{settings.workEndTime} WIB</strong>
-          </span>
-        </div>
-      </div>
-
-      {/* ── 3. GEOFENCE STATUS ── */}
-      <div className="bg-white rounded-xl p-3 shadow-sm flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className={`w-3 h-3 rounded-full flex items-center justify-center shrink-0 ${
-              isInsideRadius ? "bg-[#006c4a]" : "bg-[#ba1a1a]"
-            }`}
-          >
-            <div className="w-1.5 h-1.5 rounded-full bg-white" />
-          </div>
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] font-semibold text-[#0b1c30] truncate">
-                {isInsideRadius ? "Dalam Radius Sekolah" : "Di Luar Radius Sekolah"}
-              </span>
-              {isInsideRadius && (
-                <BadgeCheck className="w-4 h-4 text-[#006c4a] shrink-0" />
-              )}
-            </div>
-            <span className="text-[12px] text-[#444653] truncate">
-              {distanceMeters.toFixed(0)}m dari titik presensi • {teacher.madrasahName}
-            </span>
-          </div>
-        </div>
-        <button
-          onClick={handleToggleSimulation}
-          disabled={isGpsLoading}
-          className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all ${
-            isSimulatedAtSchool
-              ? "bg-[#85f8c4]/40 text-[#00521c] border border-[#85f8c4]/40"
-              : "bg-[#dce9ff] text-[#00288e] border border-[#dce9ff]"
-          }`}
-        >
-          {isGpsLoading ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
-          ) : (
-            <Navigation className="w-3 h-3" />
-          )}
-          {isSimulatedAtSchool ? `GPS ±${Math.round(distanceMeters)}m` : "GPS Nyata"}
-        </button>
-      </div>
-
-      {gpsError && (
-        <p className="text-[11px] text-[#532a00] bg-[#ffdcc3]/40 border border-[#ffdcc3] px-3 py-2 rounded-xl">
-          {gpsError}
-        </p>
-      )}
-
-      {/* ── 4. HOLIDAY BANNER ── */}
-      {holiday && (
-        <div className="rounded-xl bg-[#ffdcc3]/30 border border-[#ffdcc3] p-3.5 flex items-start gap-3 text-[#532a00]">
-          <div className="w-8 h-8 rounded-xl bg-[#ffdcc3]/60 flex items-center justify-center shrink-0">
-            <span className="text-lg">🎉</span>
-          </div>
-          <div>
-            <h4 className="text-[13px] font-bold leading-tight">{holiday.name}</h4>
-            <p className="text-[11px] text-[#743d00] mt-0.5 leading-snug">
-              {holiday.description || "Hari ini merupakan hari libur resmi. Presensi bersifat opsional."}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* ── BACKDATED ATTENDANCE BANNER (when enabled by Admin) ── */}
-      {settings.allowBackdatedAttendance && (
-        <div className="bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-sky-500/10 border border-emerald-500/30 rounded-xl p-3.5 shadow-xs flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600/15 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-600/20">
-              <CalendarDays className="w-5 h-5" />
-            </div>
-            <div className="flex flex-col min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h4 className="text-[13px] font-bold text-[#0b1c30] truncate">
-                  Presensi Tanggal Terlewat
-                </h4>
-                <span className="px-1.5 py-0.2 rounded bg-emerald-600/20 text-emerald-800 text-[10px] font-bold">
-                  Aktif
-                </span>
-              </div>
-              <p className="text-[11px] text-[#444653] truncate">
-                Lupa absen kemarin? Isi kehadiran susulan mandiri sekarang
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => router.push("/guru/presensi-tanggal")}
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-bold shadow-sm transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
-          >
-            <span>Isi Absen</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* ── 5. PRESENSI CEPAT (MAIN CTA) ── */}
-      <div className="bg-white rounded-xl p-4 shadow-sm flex flex-col gap-4">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#dde1ff] flex items-center justify-center text-[#00288e]">
-              <Fingerprint className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-[14px] font-bold text-[#0b1c30]">Aksi Presensi Cepat</h3>
-              <p className="text-[12px] text-[#444653]">
-                {settings.requireSelfie
-                  ? "Verifikasi Wajah & Lokasi Biometrik"
-                  : "Presensi Instan 1-Klik (Verifikasi GPS)"}
-              </p>
-            </div>
-          </div>
-          <span className="px-2 py-0.5 rounded bg-[#e5eeff] text-[#444653] text-[11px] font-medium">
-            Hari Kerja
-          </span>
-        </div>
-
-        {/* Two Action Buttons */}
-        <div className="grid grid-cols-2 gap-3">
-          {/* Presensi Masuk */}
-          <button
-            id="btn-presensi-masuk"
-            onClick={() => !hasCheckedIn && handleStartAttendance("CHECK_IN")}
-            disabled={hasCheckedIn}
-            className={`relative group overflow-hidden flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-xl shadow-md active:scale-[0.98] transition-all duration-150 ${
-              hasCheckedIn
-                ? "bg-[#e5eeff] text-[#444653] cursor-default"
-                : "bg-[#006c4a] hover:bg-[#005e40] text-white cursor-pointer"
-            }`}
-          >
-            {hasCheckedIn && (
-              <span className="absolute top-0 right-0 w-2.5 h-2.5 bg-[#006c4a] rounded-bl-lg" />
-            )}
-            <div
-              className={`w-11 h-11 rounded-full flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform ${
-                hasCheckedIn ? "bg-[#c4c5d5]/30" : "bg-white/20"
-              }`}
-            >
-              {hasCheckedIn ? (
-                <CheckCircle2 className="w-6 h-6 text-[#006c4a]" />
-              ) : settings.requireSelfie ? (
-                <Camera className="w-6 h-6" />
-              ) : (
-                <Fingerprint className="w-6 h-6" />
-              )}
-            </div>
-            <span className="text-[13px] font-bold leading-tight">
-              {hasCheckedIn ? "Sudah Masuk" : "Presensi Masuk"}
-            </span>
-            {hasCheckedIn ? (
-              <span className="text-[11px] text-[#006c4a] font-semibold">
-                {new Date(todayLog!.checkInTime!).toLocaleTimeString("id-ID", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })} WIB
-              </span>
-            ) : (
-              <span className="text-[11px] text-[#85f8c4]/90">
-                {settings.requireSelfie ? "Buka Kamera & Liveness" : "Klik Langsung Presensi"}
-              </span>
-            )}
-          </button>
-
-          {/* Presensi Pulang */}
-          <button
-            onClick={() => hasCheckedIn && !hasCheckedOut && handleStartAttendance("CHECK_OUT")}
-            disabled={!hasCheckedIn || hasCheckedOut}
-            className={`flex flex-col items-center justify-center gap-1.5 p-3.5 rounded-xl transition-all duration-150 ${
-              hasCheckedOut
-                ? "bg-[#e5eeff] text-[#444653] cursor-default shadow-sm"
-                : hasCheckedIn
-                ? "bg-[#1e40af] hover:bg-[#173bab] text-white shadow-md active:scale-[0.98] cursor-pointer"
-                : "bg-[#eff4ff] text-[#444653]/70 cursor-not-allowed border border-[#c4c5d5]/30"
-            }`}
-          >
-            <div
-              className={`w-11 h-11 rounded-full flex items-center justify-center ${
-                hasCheckedOut
-                  ? "bg-[#006c4a]/20"
-                  : hasCheckedIn
-                  ? "bg-white/20"
-                  : "bg-[#e5eeff] text-[#444653]"
-              }`}
-            >
-              {hasCheckedOut ? (
-                <CheckCircle2 className="w-6 h-6 text-[#006c4a]" />
-              ) : hasCheckedIn ? (
-                settings.requireSelfie ? (
-                  <Camera className="w-6 h-6" />
+        <div className="relative z-10 flex flex-col gap-5">
+          {/* Top Row: Teacher Identity + Status Pills */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="relative shrink-0">
+                {teacher.avatarUrl && !imgError ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={getOptimizedPhotoUrl(teacher.avatarUrl)}
+                    alt="Foto Profil"
+                    referrerPolicy="no-referrer"
+                    className="size-14 rounded-2xl object-cover shadow-lg ring-2 ring-white/25"
+                    onError={() => setImgError(true)}
+                  />
                 ) : (
-                  <Fingerprint className="w-6 h-6" />
-                )
-              ) : (
-                <Lock className="w-6 h-6" />
-              )}
-            </div>
-            <span className="text-[13px] font-bold leading-tight">
-              {hasCheckedOut ? "Sudah Pulang" : "Presensi Pulang"}
-            </span>
-            {hasCheckedOut ? (
-              <span className="text-[11px] text-[#006c4a] font-semibold">
-                {new Date(todayLog!.checkOutTime!).toLocaleTimeString("id-ID", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })} WIB
-              </span>
-            ) : (
-              <span className="text-[11px] opacity-80">
-                {hasCheckedIn
-                  ? settings.requireSelfie
-                    ? "Selfie Kamera"
-                    : "Klik Langsung Pulang"
-                  : `Terkunci sd ${settings.workEndTime} WIB`}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Shortcut bar */}
-        <div className="flex items-center justify-between pt-1 border-t border-[#e5eeff]">
-          <button
-            onClick={onOpenHistoryTab}
-            className="flex items-center gap-1 text-[12px] text-[#00288e] font-semibold hover:underline"
-          >
-            <FileText className="w-4 h-4" />
-            Izin
-          </button>
-          <span className="text-[#c4c5d5]">•</span>
-          <button
-            type="button"
-            onClick={() => router.push("/guru/jurnal/tambah")}
-            className="flex items-center gap-1 text-[12px] text-[#006c4a] font-semibold hover:underline cursor-pointer"
-          >
-            <BookOpen className="w-4 h-4" />
-            Tulis Jurnal
-          </button>
-          {settings.allowBackdatedAttendance && (
-            <>
-              <span className="text-[#c4c5d5]">•</span>
-              <button
-                type="button"
-                onClick={() => router.push("/guru/presensi-tanggal")}
-                className="flex items-center gap-1 text-[12px] text-emerald-700 font-semibold hover:underline cursor-pointer"
-              >
-                <CalendarDays className="w-4 h-4" />
-                Terlewat
-              </button>
-            </>
-          )}
-          <span className="text-[#c4c5d5]">•</span>
-          <button className="flex items-center gap-1 text-[12px] text-[#444653] font-semibold hover:underline">
-            <ArrowLeftRight className="w-4 h-4" />
-            Jadwal
-          </button>
-        </div>
-      </div>
-
-      {/* ── CARD JURNAL KBM CEPAT ── */}
-      <div className="bg-linear-to-r from-[#006c4a]/10 via-emerald-50 to-teal-50 border border-[#006c4a]/20 rounded-2xl p-4 flex items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-[#006c4a] text-white flex items-center justify-center shrink-0 shadow-sm">
-            <BookOpen className="w-5 h-5" />
-          </div>
-          <div className="flex flex-col">
-            <div className="flex items-center gap-1.5">
-              <h4 className="text-[13px] font-bold text-[#0b1c30]">Jurnal KBM Harian</h4>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#006c4a] text-white">Baru</span>
-            </div>
-            <p className="text-[11px] text-[#444653] leading-snug">
-              Dokumentasikan materi, aktivitas, & absensi siswa hari ini
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => router.push("/guru/jurnal/tambah")}
-          className="px-3.5 py-2 rounded-xl bg-[#006c4a] hover:bg-[#005a3e] text-white text-[12px] font-bold shrink-0 transition-all active:scale-95 shadow-xs flex items-center gap-1 cursor-pointer"
-        >
-          Tulis
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* ── 6. KEHADIRAN BULAN INI ── */}
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <BarChart3 className="w-5 h-5 text-[#00288e]" />
-            <h3 className="text-[14px] font-bold text-[#0b1c30]">Kehadiran Bulan Ini</h3>
-          </div>
-          <span className="text-[11px] text-[#444653] bg-[#e5eeff] px-2 py-0.5 rounded font-medium">
-            {new Date().toLocaleDateString("id-ID", { month: "long", year: "numeric" })}
-          </span>
-        </div>
-
-        {/* Discipline Banner */}
-        <div className="bg-white rounded-xl p-4 shadow-sm flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {/* Circular progress */}
-              <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
-                <svg className="w-12 h-12 -rotate-90" viewBox="0 0 36 36">
-                  <path
-                    className="text-[#e5eeff]"
-                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="3.5"
-                  />
-                  <path
-                    className="text-[#006c4a]"
-                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeDasharray={`${monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0)}, 100`}
-                    strokeLinecap="round"
-                    strokeWidth="3.5"
-                  />
-                </svg>
-                <span className="absolute text-[11px] font-bold text-[#0b1c30]">
-                  {monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0)}%
-                </span>
-              </div>
-              <div className="flex flex-col">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[14px] font-bold text-[#0b1c30]">
-                    Disiplin Kehadiran {monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0)}%
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#82f5c1]/50 text-[#005137] text-[10px] font-bold">
-                    {(monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0)) >= 85 ? "Sangat Baik" : "Perlu Ditingkatkan"}
-                  </span>
+                  <div className="size-14 rounded-2xl bg-gradient-to-br from-emerald-300 to-teal-400 text-emerald-950 flex items-center justify-center font-extrabold text-xl shadow-lg ring-2 ring-white/25">
+                    {teacher.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="absolute -bottom-1 -right-1 size-5 rounded-full bg-emerald-400 ring-2 ring-[#022c22] flex items-center justify-center text-[#022c22]">
+                  <BadgeCheck className="size-3.5 stroke-[2.6]" />
                 </div>
-                <span className="text-[12px] text-[#444653]">
-                  Total Terakumulasi: {monthlyStats?.totalWorkHours ?? "0.0"} Jam Kerja Bulan Ini
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-200">
+                  <Sparkles className="size-3 text-amber-300" />
+                  <span>{getGreeting()}</span>
+                </div>
+                <h2 className="text-[17px] sm:text-xl font-extrabold text-white tracking-tight truncate leading-snug">
+                  {teacher.name}
+                </h2>
+                <p className="text-xs text-emerald-100/80 truncate">
+                  {teacher.positionName || "Guru Aktif"} &bull; {teacher.madrasahName}
+                </p>
+              </div>
+            </div>
+
+            {/* Live Attendance & Day Status Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border backdrop-blur-xs ${
+                  hasCheckedOut
+                    ? "bg-emerald-400/20 border-emerald-300/40 text-emerald-50"
+                    : hasCheckedIn
+                    ? "bg-teal-400/20 border-teal-300/40 text-teal-50"
+                    : "bg-amber-400/20 border-amber-300/40 text-amber-100"
+                }`}
+              >
+                <span
+                  className={`size-2 rounded-full ${
+                    hasCheckedOut
+                      ? "bg-emerald-300"
+                      : hasCheckedIn
+                      ? "bg-teal-300 animate-pulse"
+                      : "bg-amber-300 animate-pulse"
+                  }`}
+                />
+                {hasCheckedOut
+                  ? "Presensi Lengkap"
+                  : hasCheckedIn
+                  ? "Sudah Absen Masuk"
+                  : "Belum Presensi"}
+              </span>
+
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  isOffDay
+                    ? "bg-amber-400/15 border-amber-300/30 text-amber-200"
+                    : "bg-white/10 border-white/15 text-emerald-100"
+                }`}
+              >
+                {dayBadgeLabel}
+              </span>
+            </div>
+          </div>
+
+          {/* Middle Row: Digital WIB Clock + Schedule Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center pt-4 border-t border-white/12">
+            <div className="md:col-span-7 flex flex-col">
+              <span className="text-xs font-medium text-emerald-100/85">
+                {dateStr || "Memuat tanggal..."}
+              </span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-[36px] sm:text-[42px] font-extrabold tracking-tight leading-none font-mono tabular-nums text-white">
+                  {timeStr || "00:00:00"}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-white/15 border border-white/15 text-emerald-100 text-[11px] font-bold">
+                  WIB
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-emerald-200/75 mt-1.5">
+                NIP. {teacher.nip || "-"}
+              </span>
+            </div>
+
+            {/* 3 Mini Schedule Chips */}
+            <div className="md:col-span-5 grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-white/[0.09] border border-white/12 p-2.5 backdrop-blur-xs">
+                <span className="text-[10px] text-emerald-200/80 block font-medium">Masuk</span>
+                <span className="text-sm font-extrabold font-mono text-white mt-0.5 block">
+                  {settings.workStartTime}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-amber-400/15 border border-amber-300/25 p-2.5 backdrop-blur-xs">
+                <span className="text-[10px] text-amber-200 block font-medium">Batas Telat</span>
+                <span className="text-sm font-extrabold font-mono text-amber-200 mt-0.5 block">
+                  {settings.lateThreshold}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-white/[0.09] border border-white/12 p-2.5 backdrop-blur-xs">
+                <span className="text-[10px] text-emerald-200/80 block font-medium">Pulang</span>
+                <span className="text-sm font-extrabold font-mono text-white mt-0.5 block">
+                  {settings.workEndTime}
                 </span>
               </div>
             </div>
-            <div className="p-2 rounded-full bg-[#82f5c1]/30 text-[#006c4a]">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
           </div>
-          {/* Progress bar */}
-          <div className="w-full bg-[#e5eeff] rounded-full h-2 overflow-hidden">
-            <div
-              className="bg-[#006c4a] h-2 rounded-full transition-all duration-700"
-              style={{ width: `${monthlyStats?.disciplineRate ?? (hasCheckedIn ? 100 : 0)}%` }}
-            />
-          </div>
-        </div>
 
-        {/* Stats grid */}
-        <div className="grid grid-cols-2 gap-3">
-          {[
-            {
-              icon: "check_circle",
-              label: "Tepat Waktu",
-              value: monthlyStats?.presentMonth ?? (hasCheckedIn ? 1 : 0),
-              color: "bg-[#82f5c1]/40 text-[#005137]",
-              lucide: <CheckCircle2 className="w-5 h-5" />,
-            },
-            {
-              icon: "timer_off",
-              label: "Terlambat",
-              value: monthlyStats?.lateMonth ?? 0,
-              color: "bg-[#ffdcc3] text-[#532a00]",
-              lucide: <Clock className="w-5 h-5" />,
-            },
-            {
-              icon: "assignment",
-              label: "Izin / Sakit",
-              value: (monthlyStats?.permitMonth ?? 0) + (monthlyStats?.sickMonth ?? 0),
-              color: "bg-[#dde1ff] text-[#00288e]",
-              lucide: <FileText className="w-5 h-5" />,
-            },
-            {
-              icon: "block",
-              label: "Tanpa Ket.",
-              value: monthlyStats?.absentMonth ?? 0,
-              color: "bg-[#e5eeff] text-[#444653]",
-              lucide: <Info className="w-5 h-5" />,
-            },
-          ].map((stat) => (
-            <div key={stat.label} className="bg-white p-3.5 rounded-xl shadow-sm flex items-center gap-3">
-              <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${stat.color}`}>
-                {stat.lucide}
+          {/* Bottom Integrated Geofence Radar Strip */}
+          <div className="rounded-2xl bg-black/20 border border-white/12 px-3.5 py-2.5 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`size-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  !hasValidGps
+                    ? "bg-amber-400/20 text-amber-300"
+                    : isInsideRadius
+                    ? "bg-emerald-400/25 text-emerald-300"
+                    : "bg-rose-400/25 text-rose-300"
+                }`}
+              >
+                <MapPin className="size-4" />
               </div>
-              <div className="flex flex-col min-w-0">
-                <span className="text-[22px] font-bold text-[#0b1c30] leading-none">{stat.value}</span>
-                <span className="text-[11px] text-[#444653] truncate mt-0.5">{stat.label}</span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-white truncate">
+                    {isGpsLoading
+                      ? "Mencari Sinyal GPS..."
+                      : !hasValidGps
+                      ? "Lokasi GPS Belum Aktif"
+                      : isInsideRadius
+                      ? "Dalam Radius Sekolah"
+                      : "Di Luar Radius Sekolah"}
+                  </span>
+                  {isInsideRadius && <BadgeCheck className="size-3.5 text-emerald-300 shrink-0" />}
+                </div>
+                <p className="text-[11px] text-emerald-100/75 truncate">
+                  {hasValidGps && distanceMeters !== null
+                    ? `${distanceMeters.toFixed(0)}m dari titik presensi (Batas ${settings.radiusMeters}m)`
+                    : `Radius aktif ${settings.radiusMeters} meter`}
+                </p>
               </div>
             </div>
-          ))}
-        </div>
-      </div>
 
-
-
-      {/* ── 8. PENGUMUMAN & AGENDA GTK ── */}
-      <div className="bg-white rounded-xl p-4 shadow-sm flex flex-col gap-2 relative overflow-hidden">
-        {/* Left border accent */}
-        <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-[#00288e] rounded-l-xl" />
-        <div className="pl-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[#00288e]">
-              <Megaphone className="w-4 h-4" />
-              <span className="text-[12px] font-bold">Pengumuman & Agenda GTK</span>
-            </div>
-            <span className="text-[11px] text-[#444653]">Kemarin, 14:20</span>
-          </div>
-          <h4 className="text-[13px] font-bold text-[#0b1c30] mt-1">
-            Peringatan Hari Guru Nasional & Penilaian Kinerja Guru (PKG)
-          </h4>
-          <p className="text-[12px] text-[#444653] leading-relaxed mt-1">
-            Seluruh dewan guru diharapkan mempersiapkan dokumen administrasi pembelajaran semester ganjil
-            untuk pelaksanaan PKG pekan depan. Tim verifikator pengawas cabang dinas akan hadir mulai hari Selasa.
-          </p>
-          <div className="pt-2 flex items-center justify-between border-t border-[#e5eeff] mt-2">
-            <span className="text-[11px] text-[#444653] font-medium">Oleh: Kepala Madrasah</span>
-            <button className="text-[12px] text-[#00288e] font-bold flex items-center gap-0.5 hover:underline">
-              Detail Selengkapnya
-              <ChevronRight className="w-3.5 h-3.5" />
+            <button
+              type="button"
+              onClick={requestRealGps}
+              disabled={isGpsLoading}
+              className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-emerald-950 hover:bg-emerald-50 text-[11px] font-bold shadow-sm transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+            >
+              {isGpsLoading ? (
+                <Loader2 className="size-3.5 animate-spin text-emerald-700" />
+              ) : (
+                <Navigation className="size-3.5 text-emerald-700" />
+              )}
+              <span>{isGpsLoading ? "Mencari..." : "Perbarui GPS"}</span>
             </button>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* ── 9. HELP BANNER ── */}
-      <div className="p-3 rounded-xl bg-[#dde1ff]/40 flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
-          <Headphones className="w-5 h-5 text-[#00288e] shrink-0" />
-          <span className="text-[12px] text-[#0b1c30] truncate">
-            Kendala presensi atau radius GPS meleset?
-          </span>
+      {/* GPS Error Alert */}
+      {gpsError && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200/90 text-amber-900 text-xs flex items-start gap-2.5 shadow-2xs">
+          <Info className="size-4 text-amber-600 shrink-0 mt-0.5" />
+          <span className="leading-relaxed font-medium">{gpsError}</span>
         </div>
-        <button
-          onClick={() => swalSuccess(
-            "Pusat Bantuan GTK",
-            "Layanan Tata Usaha & Helpdesk Madrasah:\nWhatsApp: +62 812-9876-5432\nEmail: tu.madrasah@kemenag.go.id\nJam Layanan: Senin - Jumat (07.00 - 15.30 WIB)",
-            4000
+      )}
+
+      {/* Holiday / Weekend Alert */}
+      {(holiday || isWeekend) && (
+        <div className="rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50/60 border border-amber-200/90 p-4 flex items-start gap-3 text-amber-950 shadow-2xs">
+          <div className="size-10 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 text-amber-700">
+            <CalendarDays className="size-5" />
+          </div>
+          <div className="min-w-0">
+            <h4 className="text-[13px] font-extrabold leading-tight">
+              {holiday ? holiday.name : "Hari Libur Rutin (Akhir Pekan)"}
+            </h4>
+            <p className="text-xs text-amber-800/90 mt-0.5 leading-relaxed">
+              {holiday?.description ||
+                "Hari ini merupakan hari non-kerja/libur resmi madrasah. Presensi bersifat opsional."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* 2. RESPONSIVE EXECUTIVE BENTO GRID (1-col Mobile / 12-col Desktop)*/}
+      {/* ================================================================= */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* ── LEFT COLUMN (Primary Attendance & Quick Actions) ── */}
+        <div className="lg:col-span-7 flex flex-col gap-5">
+          {/* Main Attendance Action Card */}
+          <div className="bg-white rounded-[24px] p-5 border border-slate-200/80 shadow-[0_12px_32px_-16px_rgba(2,44,34,0.12)] flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="size-10 rounded-2xl bg-emerald-50 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Fingerprint className="size-5" />
+                </div>
+                <div>
+                  <h3 className="text-[15px] font-extrabold text-slate-900 leading-tight">
+                    Presensi Kehadiran Hari Ini
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {settings.requireSelfie
+                      ? "Verifikasi Selfie Kamera Live & GPS"
+                      : "Presensi Instan 1-Klik dengan GPS"}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onRefresh}
+                aria-label="Segarkan Status"
+                className="size-9 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <RefreshCw className="size-4" />
+              </button>
+            </div>
+
+            {/* Dual Tactile Check-In & Check-Out Cards */}
+            <div className="grid grid-cols-2 gap-3.5">
+              {/* CHECK IN */}
+              <button
+                id="btn-presensi-masuk"
+                type="button"
+                onClick={() => !hasCheckedIn && handleStartAttendance("CHECK_IN")}
+                disabled={hasCheckedIn}
+                className={`relative group overflow-hidden flex flex-col items-center justify-center gap-2 p-4 sm:p-5 rounded-2xl transition-all duration-200 ${
+                  hasCheckedIn
+                    ? "bg-emerald-50/80 text-emerald-950 border border-emerald-200 cursor-default"
+                    : "bg-gradient-to-br from-[#065f46] to-[#047857] hover:from-[#064e3b] hover:to-[#065f46] text-white shadow-lg shadow-emerald-900/20 hover:shadow-emerald-900/30 active:scale-[0.98] cursor-pointer"
+                }`}
+              >
+                <div
+                  className={`size-12 rounded-2xl flex items-center justify-center transition-transform group-hover:scale-105 ${
+                    hasCheckedIn
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-white/15 ring-1 ring-white/25 text-white"
+                  }`}
+                >
+                  {hasCheckedIn ? (
+                    <CheckCircle2 className="size-6" />
+                  ) : settings.requireSelfie ? (
+                    <Camera className="size-6" />
+                  ) : (
+                    <Fingerprint className="size-6" />
+                  )}
+                </div>
+                <div className="text-center">
+                  <span className="text-sm font-extrabold block leading-tight">
+                    {hasCheckedIn ? "Sudah Masuk" : "Presensi Masuk"}
+                  </span>
+                  {hasCheckedIn && todayLog?.checkInTime ? (
+                    <span className="text-xs text-emerald-700 font-mono font-bold mt-1 block">
+                      {formatWibShort(todayLog.checkInTime)} WIB
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-emerald-100/90 mt-1 block">
+                      {settings.requireSelfie ? "Buka Kamera Live" : "Klik Langsung"}
+                    </span>
+                  )}
+                </div>
+              </button>
+
+              {/* CHECK OUT */}
+              <button
+                type="button"
+                onClick={() =>
+                  hasCheckedIn && !hasCheckedOut && handleStartAttendance("CHECK_OUT")
+                }
+                disabled={!hasCheckedIn || hasCheckedOut}
+                className={`relative group overflow-hidden flex flex-col items-center justify-center gap-2 p-4 sm:p-5 rounded-2xl transition-all duration-200 ${
+                  hasCheckedOut
+                    ? "bg-emerald-50/80 text-emerald-950 border border-emerald-200 cursor-default"
+                    : hasCheckedIn
+                    ? "bg-gradient-to-br from-slate-800 to-slate-950 hover:from-slate-900 hover:to-black text-white shadow-lg shadow-slate-900/20 active:scale-[0.98] cursor-pointer"
+                    : "bg-slate-100 text-slate-400 border border-slate-200/80 cursor-not-allowed"
+                }`}
+              >
+                <div
+                  className={`size-12 rounded-2xl flex items-center justify-center transition-transform ${
+                    hasCheckedOut
+                      ? "bg-emerald-100 text-emerald-700"
+                      : hasCheckedIn
+                      ? "bg-white/15 ring-1 ring-white/20 text-white group-hover:scale-105"
+                      : "bg-slate-200/80 text-slate-400"
+                  }`}
+                >
+                  {hasCheckedOut ? (
+                    <CheckCircle2 className="size-6" />
+                  ) : hasCheckedIn ? (
+                    settings.requireSelfie ? (
+                      <Camera className="size-6" />
+                    ) : (
+                      <Fingerprint className="size-6" />
+                    )
+                  ) : (
+                    <Lock className="size-5" />
+                  )}
+                </div>
+                <div className="text-center">
+                  <span className="text-sm font-extrabold block leading-tight">
+                    {hasCheckedOut ? "Sudah Pulang" : "Presensi Pulang"}
+                  </span>
+                  {hasCheckedOut && todayLog?.checkOutTime ? (
+                    <span className="text-xs text-emerald-700 font-mono font-bold mt-1 block">
+                      {formatWibShort(todayLog.checkOutTime)} WIB
+                    </span>
+                  ) : (
+                    <span className="text-[11px] opacity-85 mt-1 block">
+                      {hasCheckedIn ? `Jadwal ${settings.workEndTime} WIB` : "Absen masuk dulu"}
+                    </span>
+                  )}
+                </div>
+              </button>
+            </div>
+
+            {/* Today's Photo Evidence Preview Pills */}
+            {(todayLog?.checkInPhotoUrl || todayLog?.checkOutPhotoUrl) && (
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                {todayLog.checkInPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: getOptimizedPhotoUrl(todayLog.checkInPhotoUrl!),
+                        title: "Bukti Foto Presensi Masuk Hari Ini",
+                      })
+                    }
+                    className="flex-1 min-w-[140px] py-2 px-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200/80 text-slate-700 hover:text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Camera className="size-3.5 text-emerald-600" />
+                    <span>Foto Masuk</span>
+                  </button>
+                )}
+                {todayLog.checkOutPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: getOptimizedPhotoUrl(todayLog.checkOutPhotoUrl!),
+                        title: "Bukti Foto Presensi Pulang Hari Ini",
+                      })
+                    }
+                    className="flex-1 min-w-[140px] py-2 px-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200/80 text-slate-700 hover:text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Camera className="size-3.5 text-slate-600" />
+                    <span>Foto Pulang</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Quick Action Bento Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => router.push("/guru/jurnal/tambah")}
+              className="group bg-white hover:bg-emerald-50/50 rounded-2xl p-3.5 border border-slate-200/80 hover:border-emerald-300 shadow-2xs transition-all text-left flex flex-col gap-2.5 cursor-pointer active:scale-[0.98]"
+            >
+              <div className="size-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <BookOpen className="size-5" />
+              </div>
+              <div>
+                <span className="text-xs font-extrabold text-slate-900 block leading-tight">
+                  Tulis Jurnal
+                </span>
+                <span className="text-[10.5px] text-slate-500 mt-0.5 block">Catat KBM harian</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPermitTab}
+              className="group bg-white hover:bg-sky-50/50 rounded-2xl p-3.5 border border-slate-200/80 hover:border-sky-300 shadow-2xs transition-all text-left flex flex-col gap-2.5 cursor-pointer active:scale-[0.98]"
+            >
+              <div className="size-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <FileText className="size-5" />
+              </div>
+              <div>
+                <span className="text-xs font-extrabold text-slate-900 block leading-tight">
+                  Ajukan Izin
+                </span>
+                <span className="text-[10.5px] text-slate-500 mt-0.5 block">Izin, sakit &amp; dinas</span>
+              </div>
+            </button>
+
+            {settings.allowBackdatedAttendance ? (
+              <button
+                type="button"
+                onClick={() => router.push("/guru/presensi-tanggal")}
+                className="group bg-white hover:bg-amber-50/60 rounded-2xl p-3.5 border border-slate-200/80 hover:border-amber-300 shadow-2xs transition-all text-left flex flex-col gap-2.5 cursor-pointer active:scale-[0.98]"
+              >
+                <div className="size-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                  <CalendarDays className="size-5" />
+                </div>
+                <div>
+                  <span className="text-xs font-extrabold text-slate-900 block leading-tight">
+                    Presensi Susulan
+                  </span>
+                  <span className="text-[10.5px] text-slate-500 mt-0.5 block">
+                    Tanggal terlewat
+                  </span>
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  swalSuccess(
+                    "Pusat Bantuan GTK",
+                    `Jika mengalami kendala presensi, lupa kata sandi, atau titik GPS belum sesuai, silakan hubungi Operator Madrasah / Tata Usaha ${teacher.madrasahName}.`,
+                    4500
+                  )
+                }
+                className="group bg-white hover:bg-teal-50/60 rounded-2xl p-3.5 border border-slate-200/80 hover:border-teal-300 shadow-2xs transition-all text-left flex flex-col gap-2.5 cursor-pointer active:scale-[0.98]"
+              >
+                <div className="size-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                  <Headphones className="size-5" />
+                </div>
+                <div>
+                  <span className="text-xs font-extrabold text-slate-900 block leading-tight">
+                    Bantuan GTK
+                  </span>
+                  <span className="text-[10.5px] text-slate-500 mt-0.5 block">Hubungi operator</span>
+                </div>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() =>
+                swalSuccess(
+                  "Jadwal Kerja Hari Ini",
+                  `Madrasah: ${teacher.madrasahName}\nJam Masuk: ${settings.workStartTime} WIB\nBatas Terlambat: ${settings.lateThreshold} WIB\nJam Pulang: ${settings.workEndTime} WIB\nRadius Geofence: ${settings.radiusMeters} meter`,
+                  5000
+                )
+              }
+              className="group bg-white hover:bg-slate-100/80 rounded-2xl p-3.5 border border-slate-200/80 hover:border-slate-300 shadow-2xs transition-all text-left flex flex-col gap-2.5 cursor-pointer active:scale-[0.98]"
+            >
+              <div className="size-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <CalendarClock className="size-5" />
+              </div>
+              <div>
+                <span className="text-xs font-extrabold text-slate-900 block leading-tight">
+                  Info Jadwal
+                </span>
+                <span className="text-[10.5px] text-slate-500 mt-0.5 block">
+                  {settings.workStartTime}–{settings.workEndTime} WIB
+                </span>
+              </div>
+            </button>
+          </div>
+
+          {/* Backdated Attendance Featured Strip (when enabled) */}
+          {settings.allowBackdatedAttendance && (
+            <div className="rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50/70 to-white border border-emerald-200/80 p-4 flex items-center justify-between gap-3 shadow-2xs">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="size-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <CalendarDays className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h4 className="text-[13px] font-extrabold text-slate-900 truncate">
+                      Presensi Tanggal Terlewat
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                      Aktif
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] text-slate-600 truncate mt-0.5">
+                    Lupa absen maksimal 14 hari terakhir? Isi susulan mandiri
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => router.push("/guru/presensi-tanggal")}
+                className="shrink-0 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
+              >
+                <span>Isi</span>
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
           )}
-          className="text-[12px] text-[#00288e] font-bold px-2.5 py-1 rounded-full bg-white shadow-sm shrink-0 hover:bg-[#eff4ff] transition-colors"
-        >
-          Bantuan
-        </button>
+        </div>
+
+        {/* ── RIGHT COLUMN (Monthly Discipline & Madrasah Policy) ── */}
+        <div className="lg:col-span-5 flex flex-col gap-5">
+          {/* Monthly Performance Card */}
+          <div className="bg-white rounded-[24px] p-5 border border-slate-200/80 shadow-[0_12px_32px_-16px_rgba(2,44,34,0.12)] flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="size-4.5 text-emerald-700" />
+                <h3 className="text-sm font-extrabold text-slate-900">Kehadiran Bulan Ini</h3>
+              </div>
+              <span className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200/70 px-2.5 py-0.5 rounded-full font-bold">
+                {new Date().toLocaleDateString("id-ID", {
+                  timeZone: "Asia/Jakarta",
+                  month: "long",
+                  year: "numeric",
+                })}
+              </span>
+            </div>
+
+            {/* Discipline Ring + Progress */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/70 p-3.5 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="relative size-13 flex items-center justify-center shrink-0">
+                    <svg className="size-13 -rotate-90" viewBox="0 0 36 36">
+                      <path
+                        className="text-slate-200"
+                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3.5"
+                      />
+                      <path
+                        className="text-emerald-600"
+                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeDasharray={`${disciplineRate}, 100`}
+                        strokeLinecap="round"
+                        strokeWidth="3.5"
+                      />
+                    </svg>
+                    <span className="absolute text-[11px] font-extrabold font-mono text-slate-900">
+                      {disciplineRate}%
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[13px] font-extrabold text-slate-900">
+                        Disiplin Kehadiran
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        {disciplineRate >= 85 ? "Sangat Baik" : "Perlu Ditingkatkan"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 block mt-0.5">
+                      Akumulasi: <strong>{monthlyStats?.totalWorkHours ?? "0.0"} Jam Kerja</strong>
+                    </span>
+                  </div>
+                </div>
+                <div className="size-9 rounded-xl bg-emerald-100/80 text-emerald-700 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="size-4.5" />
+                </div>
+              </div>
+              <div className="w-full bg-slate-200/80 rounded-full h-2 overflow-hidden">
+                <div
+                  className="bg-gradient-to-r from-emerald-600 to-teal-500 h-2 rounded-full transition-all duration-700"
+                  style={{ width: `${disciplineRate}%` }}
+                />
+              </div>
+            </div>
+
+            {/* 4 KPI Stat Tiles */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                {
+                  label: "Tepat Waktu",
+                  value: monthlyStats?.presentMonth ?? (hasCheckedIn ? 1 : 0),
+                  color: "bg-emerald-50 text-emerald-700 border-emerald-200/70",
+                  icon: <CheckCircle2 className="size-4" />,
+                },
+                {
+                  label: "Terlambat",
+                  value: monthlyStats?.lateMonth ?? 0,
+                  color: "bg-amber-50 text-amber-700 border-amber-200/70",
+                  icon: <Clock className="size-4" />,
+                },
+                {
+                  label: "Izin / Sakit",
+                  value: (monthlyStats?.permitMonth ?? 0) + (monthlyStats?.sickMonth ?? 0),
+                  color: "bg-sky-50 text-sky-700 border-sky-200/70",
+                  icon: <FileText className="size-4" />,
+                },
+                {
+                  label: "Tanpa Ket.",
+                  value: monthlyStats?.absentMonth ?? 0,
+                  color: "bg-rose-50 text-rose-700 border-rose-200/70",
+                  icon: <Info className="size-4" />,
+                },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-2xl bg-slate-50/80 border border-slate-200/70 p-3 flex items-center gap-2.5"
+                >
+                  <div
+                    className={`size-9 rounded-xl border flex items-center justify-center shrink-0 ${stat.color}`}
+                  >
+                    {stat.icon}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-lg font-extrabold font-mono text-slate-900 leading-none block">
+                      {stat.value}
+                    </span>
+                    <span className="text-[10.5px] font-medium text-slate-500 truncate block mt-1">
+                      {stat.label}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Policy & Operator Help Card */}
+          <div className="bg-white rounded-[24px] p-5 border border-slate-200/80 shadow-2xs flex flex-col gap-3.5 relative overflow-hidden">
+            <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-gradient-to-b from-emerald-600 to-teal-500" />
+            <div className="pl-2 flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-emerald-700">
+                  <Megaphone className="size-4" />
+                  <span className="text-xs font-extrabold">Kebijakan Presensi Madrasah</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200/70">
+                  Aktif
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Pastikan GPS aktif dalam radius{" "}
+                <strong className="text-slate-900">{settings.radiusMeters} meter</strong> saat
+                presensi masuk (sebelum{" "}
+                <strong className="text-slate-900">{settings.lateThreshold} WIB</strong>) dan pulang
+                (<strong className="text-slate-900">{settings.workEndTime} WIB</strong>).
+              </p>
+
+              <div className="pt-2.5 mt-1 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-slate-600 min-w-0">
+                  <Headphones className="size-4 text-emerald-700 shrink-0" />
+                  <span className="text-[11.5px] font-medium truncate">
+                    Kendala presensi atau GPS?
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    swalSuccess(
+                      "Pusat Bantuan GTK",
+                      `Jika mengalami kendala presensi, lupa kata sandi, atau titik GPS belum sesuai, silakan hubungi Operator Madrasah / Tata Usaha ${teacher.madrasahName}.`,
+                      4500
+                    )
+                  }
+                  className="text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 px-3 py-1.5 rounded-xl shrink-0 transition-colors cursor-pointer"
+                >
+                  Hubungi Operator
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* ── CAMERA MODAL ── */}
@@ -875,38 +997,48 @@ export function MobileHomeView({ data, onRefresh, onOpenHistoryTab, onOpenJourna
         teacherName={teacher.name}
         teacherNip={teacher.nip}
         madrasahName={teacher.madrasahName}
-        currentLat={currentLat}
-        currentLng={currentLng}
-        distanceMeters={distanceMeters}
+        currentLat={currentLat ?? settings.latitude}
+        currentLng={currentLng ?? settings.longitude}
+        distanceMeters={distanceMeters ?? 0}
         isInsideRadius={isInsideRadius}
         onClose={() => setIsCameraOpen(false)}
         onSubmit={handleSubmitAttendance}
       />
 
       {/* ── PHOTO PREVIEW MODAL ── */}
-      {isMounted && previewPhoto && createPortal(
-        <div className="fixed inset-0 z-[999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="bg-[#0b1c30] border border-[#1e40af]/50 rounded-3xl max-w-sm w-full p-4 flex flex-col gap-3 shadow-2xl">
-            <div className="flex items-center justify-between text-white">
-              <h4 className="text-[12px] font-bold">{previewPhoto.title}</h4>
-              <button
-                onClick={() => setPreviewPhoto(null)}
-                className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 text-white"
-              >
-                ✕
-              </button>
+      {typeof document !== "undefined" &&
+        previewPhoto &&
+        createPortal(
+          <div
+            onClick={() => setPreviewPhoto(null)}
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-900 border border-white/15 rounded-3xl max-w-sm w-full p-4 flex flex-col gap-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between text-white">
+                <h4 className="text-xs font-bold">{previewPhoto.title}</h4>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPhoto(null)}
+                  aria-label="Tutup"
+                  className="size-7 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 text-white cursor-pointer"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewPhoto.url}
+                alt="Bukti Selfie"
+                referrerPolicy="no-referrer"
+                className="w-full h-auto max-h-[70vh] object-contain rounded-2xl border border-white/10"
+              />
             </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={previewPhoto.url}
-              alt="Bukti Selfie"
-              className="w-full h-auto rounded-2xl border border-[#1e40af]/30"
-            />
-          </div>
-        </div>,
-        document.body
-      )}
-
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

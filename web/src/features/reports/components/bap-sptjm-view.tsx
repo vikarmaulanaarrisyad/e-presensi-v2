@@ -90,12 +90,11 @@ export function BapSptjmView({ madrasahId }: BapSptjmViewProps) {
         const defaultSptjmNo = `B-0${selectedMonth}/Ma.${res.data.madrasah.nsm.slice(-4) || "00"}/PP.00.0/${mm}/${selectedYear}`;
         const defaultBapNo = `BA-0${selectedMonth}/Ma.${res.data.madrasah.nsm.slice(-4) || "00"}/BAP/${mm}/${selectedYear}`;
 
-        setNomorSptjm((prev) => (prev ? prev : defaultSptjmNo));
-        setNomorBap((prev) => (prev ? prev : defaultBapNo));
-        setTanggalSurat((prev) =>
-          prev
-            ? prev
-            : `${res.data.period.endDateStr.split("/")[0]} ${res.data.period.monthName} ${selectedYear}`
+        // Selalu perbarui nomor surat & tanggal surat sesuai periode bulan/tahun yang dipilih
+        setNomorSptjm(defaultSptjmNo);
+        setNomorBap(defaultBapNo);
+        setTanggalSurat(
+          `${res.data.period.endDateStr.split("/")[0]} ${res.data.period.monthName} ${selectedYear}`
         );
 
         if (res.data.headmaster) {

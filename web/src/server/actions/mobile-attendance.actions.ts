@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { AttendanceStatus } from "@prisma/client";
 import { uploadAttendancePhotoToDrive } from "@/lib/google-drive";
 import { requireAuth } from "@/server/utils/auth-guard";
-import { toUtcMidnight, getMonthUtcRange } from "@/lib/date-utils";
+import { toUtcMidnight, getMonthUtcRange, getWibDateParts } from "@/lib/date-utils";
 import { createPermitRequest } from "@/server/repositories/permit.repo";
 
 function safeRevalidatePath(path: string) {
@@ -245,10 +245,44 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
       },
     });
 
-    // 3. Check day of week (0 = Sunday, 1 = Monday, etc.)
-    const dayOfWeek = todayUtc.getUTCDay().toString();
-    const activeWorkDays = (settings.workDays || "1,2,3,4,5,6").split(",");
-    const isWeekend = !activeWorkDays.includes(dayOfWeek);
+    // 3. Check day of week & resolve today's dailySchedules (1=Senin..7=Minggu)
+    const isoDay = todayUtc.getUTCDay() === 0 ? 7 : todayUtc.getUTCDay();
+    const activeWorkDays = String(settings.workDays || "1,2,3,4,5,6")
+      .split(",")
+      .map((s: string) => Number(s.trim()))
+      .filter((n: number) => !isNaN(n));
+    let isWeekend = !activeWorkDays.includes(isoDay) && !(isoDay === 7 && activeWorkDays.includes(0));
+    let effectiveWorkStartTime = settings.workStartTime || "07:00";
+    let effectiveLateThreshold = settings.lateThreshold || "07:15";
+    let effectiveWorkEndTime = settings.workEndTime || "14:00";
+
+    const dailySchedulesRaw = (settings as { dailySchedules?: string | null }).dailySchedules;
+    if (dailySchedulesRaw) {
+      try {
+        const parsed = JSON.parse(dailySchedulesRaw);
+        if (Array.isArray(parsed)) {
+          const dayCfg = parsed.find(
+            (d: {
+              day?: number;
+              isActive?: boolean;
+              startTime?: string;
+              lateThreshold?: string;
+              endTime?: string;
+            }) => d.day === isoDay
+          );
+          if (dayCfg) {
+            if (typeof dayCfg.isActive === "boolean") {
+              isWeekend = !dayCfg.isActive;
+            }
+            if (dayCfg.startTime) effectiveWorkStartTime = dayCfg.startTime;
+            if (dayCfg.lateThreshold) effectiveLateThreshold = dayCfg.lateThreshold;
+            if (dayCfg.endTime) effectiveWorkEndTime = dayCfg.endTime;
+          }
+        }
+      } catch {
+        // ignore parse error
+      }
+    }
 
     const monthlyLogs = await prisma.attendanceLog.findMany({
       where: {
@@ -309,9 +343,9 @@ export async function getTeacherMobileDashboardData(explicitUserId?: string) {
         latitude: settings.latitude,
         longitude: settings.longitude,
         radiusMeters: settings.radiusMeters,
-        workStartTime: settings.workStartTime,
-        lateThreshold: settings.lateThreshold,
-        workEndTime: settings.workEndTime,
+        workStartTime: effectiveWorkStartTime,
+        lateThreshold: effectiveLateThreshold,
+        workEndTime: effectiveWorkEndTime,
         requireSelfie: settings.requireSelfie,
         allowBackdatedAttendance: (settings as any).allowBackdatedAttendance ?? false,
       },
@@ -424,6 +458,17 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
             error: "Fitur presensi tanggal terlewat sedang dinonaktifkan oleh Admin Madrasah.",
           };
         }
+
+        // Enforce maximum 14-day lookback window for self-service backdated attendance
+        const diffDaysBack = Math.round(
+          (todayUtc.getTime() - targetDate.getTime()) / (1000 * 60 * 60 * 24)
+        );
+        if (sessionUser.role === "TEACHER" && diffDaysBack > 14) {
+          return {
+            error:
+              "Presensi susulan mandiri hanya diperbolehkan maksimal 14 hari ke belakang. Hubungi Operator Madrasah untuk tanggal yang lebih lama.",
+          };
+        }
       }
 
       targetDateUtc = targetDate;
@@ -434,10 +479,34 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
       return { error: "Foto wajah verifikasi diperlukan untuk melakukan presensi." };
     }
 
-    // 3. Geofencing verification (strictly enforced for real-time attendance)
+    // 3. Geofencing verification (strictly enforced for live real-time attendance)
+    if (!isBackdated) {
+      if (
+        typeof payload.lat !== "number" ||
+        typeof payload.lng !== "number" ||
+        !Number.isFinite(payload.lat) ||
+        !Number.isFinite(payload.lng) ||
+        (payload.lat === 0 && payload.lng === 0)
+      ) {
+        return {
+          error:
+            "Koordinat GPS valid tidak terdeteksi. Aktifkan layanan lokasi (GPS) perangkat Anda untuk melakukan presensi.",
+        };
+      }
+    }
+
+    const effectiveCheckLat =
+      typeof payload.lat === "number" && Number.isFinite(payload.lat)
+        ? payload.lat
+        : settings.latitude;
+    const effectiveCheckLng =
+      typeof payload.lng === "number" && Number.isFinite(payload.lng)
+        ? payload.lng
+        : settings.longitude;
+
     const geofence = isWithinGeofence(
-      payload.lat || settings.latitude,
-      payload.lng || settings.longitude,
+      effectiveCheckLat,
+      effectiveCheckLng,
       settings.latitude,
       settings.longitude,
       settings.radiusMeters
@@ -453,6 +522,8 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
       }
     }
 
+    const wibNow = getWibDateParts(now);
+
     // Upload foto selfie ke Google Drive Madrasah jika madrasah mengaktifkan Google Drive
     let processedPhotoUrl: string | null = payload.photoBase64 || null;
     if (payload.photoBase64 && teacher?.madrasah?.id) {
@@ -461,7 +532,7 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
           madrasahId: teacher.madrasah.id,
           photoBase64: payload.photoBase64,
           teacherName: teacher.name || "Guru",
-          dateStr: payload.dateStr || new Date().toISOString().slice(0, 10),
+          dateStr: payload.dateStr || wibNow.dateStr,
           type: payload.type === "CHECK_OUT" ? "CHECK_OUT" : "CHECK_IN",
         });
         if (driveUrl) {
@@ -484,6 +555,28 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
 
     // 4. Handle Backdated / Retroactive Submission
     if (isBackdated) {
+      // Integrity guard for TEACHER role: prevent overwriting existing PRESENT/LATE/PERMIT/SICK/DUTY records
+      if (sessionUser.role === "TEACHER" && log) {
+        if (log.status === "PERMIT" || log.status === "SICK" || log.status === "DUTY") {
+          return {
+            error:
+              "Tanggal ini sudah tercatat dengan status Izin/Sakit/Dinas Luar dan tidak dapat ditimpa melalui presensi susulan.",
+          };
+        }
+        if ((payload.type === "FULL" || payload.type === "CHECK_IN") && log.checkInTime) {
+          return {
+            error:
+              "Presensi masuk pada tanggal ini sudah tercatat sebelumnya dan tidak dapat diubah sendiri. Gunakan mode Scan Keluar jika hanya lupa absen pulang, atau hubungi Operator Madrasah.",
+          };
+        }
+        if (payload.type === "CHECK_OUT" && log.checkOutTime) {
+          return {
+            error:
+              "Presensi pulang pada tanggal ini sudah tercatat sebelumnya dan tidak dapat diubah sendiri.",
+          };
+        }
+      }
+
       const effectiveLat = payload.lat || settings.latitude;
       const effectiveLng = payload.lng || settings.longitude;
       const effectiveDistance = payload.distance || 0;
@@ -493,6 +586,13 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         const outTimeStr = payload.customCheckOutTime || settings.workEndTime || "14:00";
         const [inH, inM] = inTimeStr.split(":").map(Number);
         const [outH, outM] = outTimeStr.split(":").map(Number);
+
+        if (isNaN(inH) || isNaN(inM) || isNaN(outH) || isNaN(outM)) {
+          return { error: "Format jam masuk atau jam pulang tidak valid." };
+        }
+        if (outH * 60 + outM <= inH * 60 + inM) {
+          return { error: "Jam pulang harus lebih akhir daripada jam masuk." };
+        }
 
         const checkInTimestamp = new Date(
           `${payload.dateStr}T${String(inH).padStart(2, "0")}:${String(inM).padStart(2, "0")}:00+07:00`
@@ -656,10 +756,27 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         return { error: "Anda sudah melakukan presensi masuk hari ini." };
       }
 
-      // Determine status: Late or Present based on threshold
-      const [threshH, threshM] = settings.lateThreshold.split(":").map(Number);
+      // Resolve today's lateThreshold (respecting per-day dailySchedules) in strict WIB timezone
+      let resolvedLateThreshold = settings.lateThreshold || "07:15";
+      if (settings.dailySchedules) {
+        try {
+          const parsed = JSON.parse(settings.dailySchedules);
+          if (Array.isArray(parsed)) {
+            const todaySchedule = parsed.find(
+              (d: { day?: number; lateThreshold?: string }) => d.day === wibNow.isoDay
+            );
+            if (todaySchedule?.lateThreshold) {
+              resolvedLateThreshold = todaySchedule.lateThreshold;
+            }
+          }
+        } catch {
+          // fallback to default lateThreshold
+        }
+      }
+
+      const [threshH, threshM] = resolvedLateThreshold.split(":").map(Number);
       const isLate =
-        now.getHours() > threshH || (now.getHours() === threshH && now.getMinutes() > threshM);
+        wibNow.hours > threshH || (wibNow.hours === threshH && wibNow.minutes > threshM);
 
       const status: AttendanceStatus = isLate ? AttendanceStatus.LATE : AttendanceStatus.PRESENT;
 
@@ -670,9 +787,9 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         date: targetDateUtc,
         data: {
           checkInTime: now,
-          checkInLat: payload.lat,
-          checkInLng: payload.lng,
-          checkInDistance: payload.distance,
+          checkInLat: effectiveCheckLat,
+          checkInLng: effectiveCheckLng,
+          checkInDistance: geofence.distance,
           checkInPhotoUrl: processedPhotoUrl || null,
           status,
           notes: payload.notes || (isLate ? "Terlambat hadir" : "Hadir tepat waktu"),
@@ -691,9 +808,9 @@ export async function recordMobileAttendanceAction(payload: MobileAttendancePayl
         where: { id: log.id },
         data: {
           checkOutTime: now,
-          checkOutLat: payload.lat,
-          checkOutLng: payload.lng,
-          checkOutDistance: payload.distance,
+          checkOutLat: effectiveCheckLat,
+          checkOutLng: effectiveCheckLng,
+          checkOutDistance: geofence.distance,
           checkOutPhotoUrl: processedPhotoUrl || null,
         },
       });

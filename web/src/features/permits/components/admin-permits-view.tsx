@@ -27,6 +27,16 @@ import {
 import { getOptimizedPhotoUrl } from "@/features/attendance/lib/photo-helper";
 import { PermitStatus } from "@prisma/client";
 
+function escapeHtml(raw?: string | null): string {
+  if (!raw) return "";
+  return String(raw)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 interface PermitItem {
   id: string;
   type: "PERMIT" | "SICK" | "DUTY";
@@ -69,7 +79,7 @@ export function AdminPermitsView({ initialData }: AdminPermitsViewProps) {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
   const refreshData = async () => {
-    const res = await getAdminPermitsListAction();
+    const res = await getAdminPermitsListAction({ limit: 200 });
     if (res?.success && res.data) {
       setPermits(res.data.data as any);
     }
@@ -78,10 +88,11 @@ export function AdminPermitsView({ initialData }: AdminPermitsViewProps) {
   const handleApprove = (permit: PermitItem) => {
     const permitTypeLabel =
       permit.type === "DUTY" ? "Dinas Luar" : permit.type === "SICK" ? "Sakit" : "Izin";
+    const safeName = escapeHtml(permit.user.name);
 
     Swal.fire({
       title: "Setujui Permohonan?",
-      html: `Konfirmasi persetujuan <b>${permitTypeLabel}</b> untuk <b>${permit.user.name}</b> (${permit.totalDays} hari).`,
+      html: `Konfirmasi persetujuan <b>${permitTypeLabel}</b> untuk <b>${safeName}</b> (${Number(permit.totalDays) || 1} hari).`,
       icon: "question",
       showCancelButton: true,
       confirmButtonText: "Ya, Setujui",
@@ -111,9 +122,10 @@ export function AdminPermitsView({ initialData }: AdminPermitsViewProps) {
   };
 
   const handleReject = (permit: PermitItem) => {
+    const safeName = escapeHtml(permit.user.name);
     Swal.fire({
       title: "Tolak Permohonan?",
-      html: `Berikan catatan alasan penolakan untuk <b>${permit.user.name}</b>:`,
+      html: `Berikan catatan alasan penolakan untuk <b>${safeName}</b>:`,
       input: "textarea",
       inputPlaceholder: "Contoh: Surat keterangan dokter belum dilampirkan...",
       showCancelButton: true,
@@ -150,11 +162,14 @@ export function AdminPermitsView({ initialData }: AdminPermitsViewProps) {
   };
 
   const handleViewAttachment = (url: string, name: string) => {
+    const safeName = escapeHtml(name);
+    const isPdf = url.startsWith("data:application/pdf;base64,");
+    const safeSrc = escapeHtml(isPdf ? url : getOptimizedPhotoUrl(url));
     Swal.fire({
-      title: `Bukti Surat: ${name}`,
-      html: url.startsWith("data:application/pdf")
-        ? `<embed src="${url}" type="application/pdf" width="100%" height="450px" />`
-        : `<div class="max-h-[70vh] overflow-auto flex justify-center"><img src="${getOptimizedPhotoUrl(url)}" referrerpolicy="no-referrer" class="rounded-xl max-w-full max-h-[60vh] object-contain shadow-md" alt="Bukti Surat" /></div>`,
+      title: `Bukti Surat: ${safeName}`,
+      html: isPdf
+        ? `<embed src="${safeSrc}" type="application/pdf" width="100%" height="450px" />`
+        : `<div class="max-h-[70vh] overflow-auto flex justify-center"><img src="${safeSrc}" referrerpolicy="no-referrer" class="rounded-xl max-w-full max-h-[60vh] object-contain shadow-md" alt="Bukti Surat" /></div>`,
       width: "650px",
       confirmButtonText: "Tutup",
       confirmButtonColor: "#059669",

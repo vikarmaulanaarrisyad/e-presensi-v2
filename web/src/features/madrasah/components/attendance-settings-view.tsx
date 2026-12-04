@@ -94,8 +94,14 @@ interface SettingsData {
   holidays: HolidayItem[];
 }
 
-export function AttendanceSettingsView({ initialData }: { initialData: SettingsData }) {
-  const [activeTab, setActiveTab] = useState<"hours" | "holidays" | "geofence">("hours");
+export function AttendanceSettingsView({
+  initialData,
+  defaultTab = "hours",
+}: {
+  initialData: SettingsData;
+  defaultTab?: "hours" | "holidays" | "geofence";
+}) {
+  const [activeTab, setActiveTab] = useState<"hours" | "holidays" | "geofence">(defaultTab);
 
   // Parse Initial Daily Schedules
   const parsedDailySchedules = useMemo<DaySchedule[]>(() => {

@@ -22,78 +22,77 @@ export function PwaRegister() {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
+  // 1. Register Service Worker & Handle Updates
   useEffect(() => {
-    // 1. Register Service Worker & Handle Updates
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      const handleRegistration = (reg: ServiceWorkerRegistration) => {
-        // Check if there is already a waiting worker
-        if (reg.waiting) {
-          setWaitingWorker(reg.waiting);
-          setHasUpdate(true);
-        }
-
-        // Listen for new update found
-        reg.addEventListener("updatefound", () => {
-          const newWorker = reg.installing;
-          if (!newWorker) return;
-
-          newWorker.addEventListener("statechange", () => {
-            if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-              setWaitingWorker(newWorker);
-              setHasUpdate(true);
-            }
-          });
-        });
-      };
-
-      navigator.serviceWorker
-        .register("/sw.js")
-        .then((reg) => {
-          handleRegistration(reg);
-
-          // Periodically check for updates (every 5 minutes)
-          const intervalId = setInterval(() => {
-            reg.update().catch(() => {});
-          }, 5 * 60 * 1000);
-
-          return () => clearInterval(intervalId);
-        })
-        .catch((err) => {
-          console.error("[PWA] Service Worker registration failed:", err);
-        });
-
-      // Check update when tab becomes active / visible
-      const handleVisibilityChange = () => {
-        if (document.visibilityState === "visible") {
-          navigator.serviceWorker.getRegistration().then((reg) => {
-            if (reg) reg.update().catch(() => {});
-          });
-        }
-      };
-      document.addEventListener("visibilitychange", handleVisibilityChange);
-
-      // Expose manual test trigger for developer / user in console: window.__triggerAppUpdate()
-      (window as any).__triggerAppUpdate = () => {
-        setHasUpdate(true);
-      };
-
-      // Clean up visibility change listener on unmount
-      return () => {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      };
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
+      return;
     }
 
-    // 2. Check if already installed / standalone mode
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const handleRegistration = (reg: ServiceWorkerRegistration) => {
+      if (reg.waiting) {
+        setWaitingWorker(reg.waiting);
+        setHasUpdate(true);
+      }
+
+      reg.addEventListener("updatefound", () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+
+        newWorker.addEventListener("statechange", () => {
+          if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+            setWaitingWorker(newWorker);
+            setHasUpdate(true);
+          }
+        });
+      });
+    };
+
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then((reg) => {
+        handleRegistration(reg);
+        intervalId = setInterval(() => {
+          reg.update().catch(() => {});
+        }, 5 * 60 * 1000);
+      })
+      .catch((err) => {
+        console.error("[PWA] Service Worker registration failed:", err);
+      });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        navigator.serviceWorker.getRegistration().then((reg) => {
+          if (reg) reg.update().catch(() => {});
+        });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    (window as unknown as { __triggerAppUpdate?: () => void }).__triggerAppUpdate = () => {
+      setHasUpdate(true);
+    };
+
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  // 2. Detect Standalone Mode, iOS Safari, and Chromium Install Prompt
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
     const isAppStandalone =
       window.matchMedia("(display-mode: standalone)").matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    
+
     setIsStandalone(isAppStandalone);
     if (isAppStandalone) {
-      return; // Already running as PWA, no install prompt needed
+      return;
     }
 
-    // Check if install banner dismissed previously within 3 days
     const dismissedTime = localStorage.getItem("pwa_install_dismissed");
     if (dismissedTime && Date.now() - parseInt(dismissedTime, 10) < 3 * 24 * 60 * 60 * 1000) {
       setIsDismissed(true);
@@ -101,12 +100,10 @@ export function PwaRegister() {
       setIsDismissed(false);
     }
 
-    // 3. Detect iOS Safari
     const userAgent = window.navigator.userAgent.toLowerCase();
     const isAppleDevice = /iphone|ipad|ipod/.test(userAgent);
     setIsIos(isAppleDevice);
 
-    // 4. Capture beforeinstallprompt event (Android / Chromium)
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
@@ -114,17 +111,18 @@ export function PwaRegister() {
       setIsDismissed(false);
     };
 
-    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-
-    // 5. Listen for app installed event
-    window.addEventListener("appinstalled", () => {
+    const handleAppInstalled = () => {
       setIsInstallable(false);
       setDeferredPrompt(null);
       setIsStandalone(true);
-    });
+    };
+
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
       window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
 
@@ -337,7 +335,7 @@ export function PwaRegister() {
                   3
                 </span>
                 <span>
-                  Gulir ke bawah lalu pilih menu <strong>"Tambahkan ke Layar Utama" (Add to Home Screen)</strong>.
+                  Gulir ke bawah lalu pilih menu <strong>&ldquo;Tambahkan ke Layar Utama&rdquo; (Add to Home Screen)</strong>.
                 </span>
               </li>
               <li className="flex items-start gap-2.5">

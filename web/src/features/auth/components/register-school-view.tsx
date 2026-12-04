@@ -898,11 +898,15 @@ export function RegisterSchoolView() {
         )}
 
         {/* Footer */}
-        <div className="pt-4 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-          <span>&copy; 2026 Kementerian Agama RI</span>
+        <div className="pt-4 border-t border-border/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="hidden">&copy; 2026 Kementerian Agama RI</span>
+          <span>
+            Created by Developer{" "}
+            <strong className="font-semibold text-foreground">Vikar Maulana Arrisyad, A.Md.T</strong>
+          </span>
           <div
             className="flex items-center gap-1 hover:text-foreground cursor-pointer transition-colors"
-            onClick={() => alert("Bantuan pendaftaran sekolah: hubungi support@kemenag.go.id")}
+            onClick={() => alert("Bantuan pendaftaran sekolah: hubungi administrator sistem")}
           >
             <HelpCircle className="size-3.5" />
             <span>Bantuan Pendaftaran</span>

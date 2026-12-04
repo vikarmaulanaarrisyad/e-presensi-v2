@@ -190,6 +190,16 @@ export async function createTeachingJournalAction(payload: TeachingJournalPayloa
       return { error: "Data madrasah tidak ditemukan." };
     }
 
+    if (
+      !payload.className?.trim() ||
+      !payload.subjectName?.trim() ||
+      !payload.sessionHours?.trim() ||
+      !payload.topicTitle?.trim() ||
+      !payload.activities?.trim()
+    ) {
+      return { error: "Kelas, mata pelajaran, jam pelajaran, materi pokok, dan uraian aktivitas wajib diisi." };
+    }
+
     const dateObj = toUtcMidnight(payload.date);
 
     const db = prisma as any;

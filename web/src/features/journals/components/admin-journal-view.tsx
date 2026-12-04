@@ -138,6 +138,8 @@ export function AdminJournalView({ initialData }: AdminJournalViewProps) {
         teacherId: selectedTeacherId !== "all" ? selectedTeacherId : undefined,
         className: selectedClass !== "all" ? selectedClass : undefined,
         dateStr: selectedDate || undefined,
+        page: 1,
+        pageSize: 100,
       });
 
       if (res?.success && res.data) {

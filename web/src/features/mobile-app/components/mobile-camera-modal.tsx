@@ -2,21 +2,17 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { 
-  Camera, 
-  RefreshCw, 
-  X, 
-  CheckCircle2, 
-  MapPin, 
-  Clock, 
-  Sparkles, 
-  ShieldCheck, 
+import {
+  Camera,
+  RefreshCw,
+  X,
+  CheckCircle2,
+  MapPin,
   AlertCircle,
   FlipHorizontal,
-  Upload
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/atoms/button";
-import { Badge } from "@/components/atoms/badge";
 
 interface MobileCameraModalProps {
   isOpen: boolean;
@@ -59,7 +55,10 @@ export function MobileCameraModal({
 
   const [isMounted, setIsMounted] = useState(false);
   useEffect(() => {
-    setIsMounted(true);
+    const id = window.requestAnimationFrame(() => {
+      setIsMounted(true);
+    });
+    return () => window.cancelAnimationFrame(id);
   }, []);
 
   // Stop current video stream
@@ -98,11 +97,12 @@ export function MobileCameraModal({
           setIsStreaming(true);
         };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn("Kamera tidak dapat diakses:", err);
+      const errName = err instanceof Error ? err.name : "";
       setCameraError(
-        err.name === "NotAllowedError" || err.name === "PermissionDeniedError"
-          ? "Izin akses kamera ditolak. Silakan izinkan akses kamera atau gunakan simulasi unggah foto."
+        errName === "NotAllowedError" || errName === "PermissionDeniedError"
+          ? "Izin akses kamera ditolak. Silakan izinkan akses kamera atau gunakan unggah foto fallback."
           : "Perangkat kamera tidak terdeteksi atau sedang digunakan aplikasi lain."
       );
     }
@@ -110,12 +110,20 @@ export function MobileCameraModal({
 
   useEffect(() => {
     if (isOpen && !capturedPhoto) {
-      startCamera();
-    } else {
-      stopStream();
+      const id = window.requestAnimationFrame(() => {
+        void startCamera();
+      });
+      return () => {
+        window.cancelAnimationFrame(id);
+        stopStream();
+      };
     }
 
+    const id = window.requestAnimationFrame(() => {
+      stopStream();
+    });
     return () => {
+      window.cancelAnimationFrame(id);
       stopStream();
     };
   }, [isOpen, capturedPhoto, startCamera, stopStream]);
@@ -205,28 +213,38 @@ export function MobileCameraModal({
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        canvas.width = img.width;
-        canvas.height = img.height;
-        ctx.drawImage(img, 0, 0);
+        // Resize high-res mobile photos to max 1024px to keep payload lightweight
+        const MAX_DIM = 1024;
+        let targetW = img.width;
+        let targetH = img.height;
+        if (targetW > MAX_DIM || targetH > MAX_DIM) {
+          const ratio = Math.min(MAX_DIM / targetW, MAX_DIM / targetH);
+          targetW = Math.round(targetW * ratio);
+          targetH = Math.round(targetH * ratio);
+        }
+
+        canvas.width = targetW;
+        canvas.height = targetH;
+        ctx.drawImage(img, 0, 0, targetW, targetH);
 
         // Watermark
-        const barHeight = Math.max(80, Math.floor(img.height * 0.16));
+        const barHeight = Math.max(80, Math.floor(targetH * 0.16));
         ctx.fillStyle = "rgba(5, 96, 58, 0.85)";
-        ctx.fillRect(0, img.height - barHeight, img.width, barHeight);
+        ctx.fillRect(0, targetH - barHeight, targetW, barHeight);
 
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = `bold ${Math.floor(img.width * 0.035)}px system-ui, sans-serif`;
-        ctx.fillText(`${teacherName} • ${teacherNip}`, 20, img.height - barHeight + 30);
+        ctx.font = `bold ${Math.floor(targetW * 0.035)}px system-ui, sans-serif`;
+        ctx.fillText(`${teacherName} • ${teacherNip}`, 20, targetH - barHeight + 30);
 
-        ctx.font = `${Math.floor(img.width * 0.026)}px system-ui, sans-serif`;
+        ctx.font = `${Math.floor(targetW * 0.026)}px system-ui, sans-serif`;
         ctx.fillStyle = "#FDE047";
         ctx.fillText(
           `⏱️ ${new Date().toLocaleTimeString("id-ID")} WIB • ${madrasahName} (${distanceMeters.toFixed(1)}m)`,
           20,
-          img.height - barHeight + 58
+          targetH - barHeight + 58
         );
 
-        setCapturedPhoto(canvas.toDataURL("image/jpeg", 0.85));
+        setCapturedPhoto(canvas.toDataURL("image/jpeg", 0.78));
         stopStream();
       };
       img.src = event.target?.result as string;
@@ -427,25 +445,29 @@ export function MobileCameraModal({
               </div>
             </div>
           ) : (
-            /* Capture Controls */
+            /* Capture Controls — Gallery upload only exposed as fallback when cameraError occurs */
             <div className="flex items-center justify-around py-1">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex flex-col items-center gap-1 text-slate-400 hover:text-white transition-colors"
-              >
-                <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center border border-slate-700">
-                  <Upload className="w-4 h-4" />
-                </div>
-                <span className="text-[10px]">Unggah</span>
-              </button>
+              {cameraError ? (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex flex-col items-center gap-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center border border-slate-700">
+                    <Upload className="w-4 h-4" />
+                  </div>
+                  <span className="text-[10px]">Unggah</span>
+                </button>
+              ) : (
+                <div className="w-10" />
+              )}
 
-              {/* Shutter Button (Flutter Style) */}
+              {/* Shutter Button */}
               <button
                 type="button"
                 onClick={handleCapture}
-                disabled={!isStreaming && !cameraError}
-                className="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center p-1 bg-transparent hover:scale-105 active:scale-95 transition-all shadow-[0_0_20px_rgba(255,255,255,0.2)]"
+                disabled={!isStreaming}
+                className="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center p-1 bg-transparent hover:scale-105 active:scale-95 transition-all shadow-[0_0_20px_rgba(255,255,255,0.2)] disabled:opacity-40 cursor-pointer"
               >
                 <div className="w-full h-full rounded-full bg-emerald-500 hover:bg-emerald-400 transition-colors flex items-center justify-center shadow-inner">
                   <Camera className="w-6 h-6 text-white" />
@@ -455,7 +477,8 @@ export function MobileCameraModal({
               <button
                 type="button"
                 onClick={toggleFacingMode}
-                className="flex flex-col items-center gap-1 text-slate-400 hover:text-white transition-colors"
+                disabled={!isStreaming}
+                className="flex flex-col items-center gap-1 text-slate-400 hover:text-white transition-colors disabled:opacity-40 cursor-pointer"
               >
                 <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center border border-slate-700">
                   <FlipHorizontal className="w-4 h-4" />

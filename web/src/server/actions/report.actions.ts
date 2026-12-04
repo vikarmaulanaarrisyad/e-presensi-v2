@@ -5,7 +5,7 @@ import { auth } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { formatTeacherName, stripLeadingQuote, maskNik } from "@/lib/excel-helpers";
 import { requireMadrasahAdmin } from "@/server/utils/auth-guard";
-import { toUtcMidnight } from "@/lib/date-utils";
+import { toUtcMidnight, getWibDateParts } from "@/lib/date-utils";
 
 export interface DailyReportRow {
   date: string; // YYYY-MM-DD
@@ -289,19 +289,17 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
       logMap.set(dateKey, log);
     }
 
-    // Map holidays by day using exact date range matching
+    // Map holidays by day using canonical YYYY-MM-DD strings (timezone-safe on both UTC and WIB servers)
     const holidayMap = new Map<number, string>();
+    const monthStrPad = month.toString().padStart(2, "0");
     for (let day = 1; day <= daysInMonth; day++) {
-      const dayStart = new Date(year, month - 1, day, 0, 0, 0, 0);
-      const dayEnd = new Date(year, month - 1, day, 23, 59, 59, 999);
+      const dateKey = `${year}-${monthStrPad}-${day.toString().padStart(2, "0")}`;
 
       for (const h of holidays) {
-        const hStart = new Date(h.date);
-        hStart.setHours(0, 0, 0, 0);
-        const hEnd = h.endDate ? new Date(h.endDate) : new Date(h.date);
-        hEnd.setHours(23, 59, 59, 999);
+        const hStartStr = new Date(h.date).toISOString().slice(0, 10);
+        const hEndStr = h.endDate ? new Date(h.endDate).toISOString().slice(0, 10) : hStartStr;
 
-        if (dayStart <= hEnd && dayEnd >= hStart) {
+        if (dateKey >= hStartStr && dateKey <= hEndStr) {
           holidayMap.set(day, h.name);
           break;
         }
@@ -331,8 +329,10 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
       }
     }
 
-    // Generate 1 to daysInMonth rows strictly from database records
+    // Generate 1 to daysInMonth rows strictly from database records using UTC/WIB-safe dates
     const now = new Date();
+    const wibNow = getWibDateParts(now);
+    const todayWibStr = wibNow.dateStr;
     const rows: DailyReportRow[] = [];
     let totalPresentDays = 0;
     let totalDurationMinutes = 0;
@@ -340,8 +340,8 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
     let totalLate = 0;
 
     for (let day = 1; day <= daysInMonth; day++) {
-      const currentDate = new Date(year, month - 1, day);
-      const dayOfWeek = currentDate.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+      const currentDateUtc = new Date(Date.UTC(year, month - 1, day));
+      const dayOfWeek = currentDateUtc.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
       const scheduleDayNum = dayOfWeek === 0 ? 7 : dayOfWeek; // 1 = Mon, ..., 7 = Sun
       const dayStr = day.toString().padStart(2, "0");
       const monthStr = month.toString().padStart(2, "0");
@@ -545,8 +545,8 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
           });
         } else {
           // Pure 100% Real Database: No attendance log in database for this date.
-          // Working day in the past with no check-in is marked as "Tanpa Keterangan" (Alpa)
-          const isPast = currentDate < now;
+          // Only strictly past working days (before today WIB) are marked as "Tanpa Keterangan" (Alpa)
+          const isPast = dateKey < todayWibStr;
 
           rows.push({
             date: dateKey,
@@ -582,7 +582,7 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
     // Apply Filter if requested
     let filteredRows = rows;
     if (filterType === "present") {
-      filteredRows = rows.filter((r) => r.status === "PRESENT" || r.status === "LATE");
+      filteredRows = rows.filter((r) => r.status === "PRESENT" || r.status === "LATE" || r.status === "DUTY");
     } else if (filterType === "late") {
       filteredRows = rows.filter((r) => r.status === "LATE");
     } else if (filterType === "holiday") {
@@ -594,8 +594,8 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
     const totMins = totalDurationMinutes % 60;
     const totalDurationFormatted = `${totHours}.${totMins.toString().padStart(2, "0")}`;
 
-    // Current print timestamp in Indonesian format (dd/mm/yyyy HH.mm.ss)
-    const printDate = `${now.getDate().toString().padStart(2, "0")}/${(now.getMonth() + 1).toString().padStart(2, "0")}/${now.getFullYear()} ${now.getHours().toString().padStart(2, "0")}.${now.getMinutes().toString().padStart(2, "0")}.${now.getSeconds().toString().padStart(2, "0")}`;
+    // Current print timestamp in Indonesian WIB format (dd/mm/yyyy HH.mm.ss)
+    const printDate = `${String(wibNow.day).padStart(2, "0")}/${String(wibNow.month).padStart(2, "0")}/${wibNow.year} ${String(wibNow.hours).padStart(2, "0")}.${String(wibNow.minutes).padStart(2, "0")}.${String(wibNow.seconds).padStart(2, "0")}`;
 
     // Identifiers logic for Report:
     // Specification: "Laporan jangan menggunakan NIK tapi PegId atau NUPTK"
@@ -697,7 +697,7 @@ export async function fetchAttendanceReportData(params: ReportFilterParams) {
         totalLate,
         totalDurationFormatted,
         printedAt: printDate,
-        printedBy: "admin",
+        printedBy: guard.user.name || "admin",
       },
     };
 
@@ -857,36 +857,54 @@ export async function fetchBapSptjmDataAction(params: {
       },
     });
 
-    // Effective work days calculation (matching madrasah settings)
+    // Effective work days calculation (timezone-safe, matching dailySchedules & workDays 1..7)
     const workDaysList = madrasah?.settings?.workDays
       ? madrasah.settings.workDays.split(",").map((s) => Number(s.trim()))
       : [1, 2, 3, 4, 5, 6]; // Default Senin-Sabtu
 
-    let totalEffectiveDays = 0;
-    for (let d = 1; d <= daysInMonth; d++) {
-      const curDate = new Date(year, month - 1, d);
-      const dow = curDate.getDay();
-      if (!workDaysList.includes(dow)) continue;
+    let bapDailySchedules: Array<{ day: number; isActive: boolean }> = [];
+    if (madrasah?.settings?.dailySchedules) {
+      try {
+        const parsed = JSON.parse(madrasah.settings.dailySchedules);
+        if (Array.isArray(parsed)) bapDailySchedules = parsed;
+      } catch {
+        // ignore
+      }
+    }
 
-      const dayStart = new Date(year, month - 1, d, 0, 0, 0, 0);
-      const dayEnd = new Date(year, month - 1, d, 23, 59, 59, 999);
+    const bapMonthPad = String(month).padStart(2, "0");
+    const todayWibStr = getWibDateParts().dateStr;
+    const effectiveWorkDateKeys: string[] = [];
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const curUtc = new Date(Date.UTC(year, month - 1, d));
+      const dow = curUtc.getUTCDay(); // 0=Sun..6=Sat
+      const isoDay = dow === 0 ? 7 : dow; // 1=Mon..7=Sun
+      const daySchedule = bapDailySchedules.find((s) => s.day === isoDay);
+      const isWorkDay = daySchedule
+        ? daySchedule.isActive
+        : workDaysList.includes(isoDay) || (isoDay === 7 && workDaysList.includes(0));
+      if (!isWorkDay) continue;
+
+      const dateKey = `${year}-${bapMonthPad}-${String(d).padStart(2, "0")}`;
 
       let isHoliday = false;
       for (const h of holidays) {
-        const hStart = new Date(h.date);
-        hStart.setHours(0, 0, 0, 0);
-        const hEnd = h.endDate ? new Date(h.endDate) : new Date(h.date);
-        hEnd.setHours(23, 59, 59, 999);
-        if (dayStart <= hEnd && dayEnd >= hStart) {
+        const hStartStr = new Date(h.date).toISOString().slice(0, 10);
+        const hEndStr = h.endDate ? new Date(h.endDate).toISOString().slice(0, 10) : hStartStr;
+        if (dateKey >= hStartStr && dateKey <= hEndStr) {
           isHoliday = true;
           break;
         }
       }
 
       if (!isHoliday) {
-        totalEffectiveDays++;
+        effectiveWorkDateKeys.push(dateKey);
       }
     }
+
+    const totalEffectiveDays = effectiveWorkDateKeys.length;
+    const pastEffectiveWorkDateKeys = effectiveWorkDateKeys.filter((dk) => dk < todayWibStr);
 
     // Fetch teachers with their positions
     const teachers = await prisma.user.findMany({
@@ -904,21 +922,44 @@ export async function fetchBapSptjmDataAction(params: {
       ],
     });
 
-    // Find Headmaster (Kepala Madrasah)
-    const headmasterUser = await prisma.user.findFirst({
+    // Prioritized Headmaster (Kepala Madrasah) lookup:
+    // 1. Explicit isHeadmaster: true -> 2. Code KAMAD / name contains Kepala -> 3. Fallback Admin Madrasah
+    let headmasterUser = await prisma.user.findFirst({
       where: {
         madrasahId: targetMadrasahId,
         isActive: true,
-        OR: [
-          { position: { isHeadmaster: true } },
-          { position: { name: { contains: "Kepala", mode: "insensitive" } } },
-          { position: { code: "KAMAD" } },
-          { role: "ADMIN_MADRASAH" },
-        ],
+        position: { isHeadmaster: true },
       },
       include: { position: true },
       orderBy: { createdAt: "asc" },
     });
+
+    if (!headmasterUser) {
+      headmasterUser = await prisma.user.findFirst({
+        where: {
+          madrasahId: targetMadrasahId,
+          isActive: true,
+          OR: [
+            { position: { code: "KAMAD" } },
+            { position: { name: { contains: "Kepala", mode: "insensitive" } } },
+          ],
+        },
+        include: { position: true },
+        orderBy: { createdAt: "asc" },
+      });
+    }
+
+    if (!headmasterUser) {
+      headmasterUser = await prisma.user.findFirst({
+        where: {
+          madrasahId: targetMadrasahId,
+          isActive: true,
+          role: "ADMIN_MADRASAH",
+        },
+        include: { position: true },
+        orderBy: { createdAt: "asc" },
+      });
+    }
 
     // Operator from current session
     const operator = {
@@ -962,7 +1003,16 @@ export async function fetchBapSptjmDataAction(params: {
       const terlambat = teacherLogs.filter((l) => l.status === "LATE").length;
       const izin = teacherLogs.filter((l) => l.status === "PERMIT").length;
       const sakit = teacherLogs.filter((l) => l.status === "SICK").length;
-      const alpa = teacherLogs.filter((l) => l.status === "ABSENT").length;
+      const explicitAlpa = teacherLogs.filter((l) => l.status === "ABSENT").length;
+
+      // Count past effective workdays with NO attendance record at all as unrecorded alpa
+      const loggedDateKeys = new Set(
+        teacherLogs.map((l) => new Date(l.date).toISOString().slice(0, 10))
+      );
+      const missingPastWorkDays = pastEffectiveWorkDateKeys.filter(
+        (dk) => !loggedDateKeys.has(dk)
+      ).length;
+      const alpa = explicitAlpa + missingPastWorkDays;
 
       const totalHadir = hadir + dinasLuar + terlambat;
       const attendancePercentage =

@@ -104,9 +104,9 @@ export function LoginView() {
       
       const targetRole = res?.role;
       setTimeout(() => {
-        if (targetRole === "TEACHER" || /^\d{16,18}$/.test(email.trim())) {
+        if (targetRole === "TEACHER") {
           router.push("/guru");
-        } else if (targetRole === "SUPERADMIN" || email.includes("superadmin")) {
+        } else if (targetRole === "SUPERADMIN") {
           router.push("/superadmin");
         } else {
           router.push("/admin");
@@ -380,13 +380,12 @@ export function LoginView() {
                 >
                   Kata Sandi
                 </label>
-                <button
-                  type="button"
-                  onClick={() => alert("Jika Anda lupa kata sandi, silakan hubungi operator atau admin madrasah untuk melakukan reset kata sandi.")}
+                <Link
+                  href="/forgot-password"
                   className="text-xs text-primary hover:underline font-semibold"
                 >
                   Lupa Kata Sandi?
-                </button>
+                </Link>
               </div>
 
               <Input
@@ -468,8 +467,11 @@ export function LoginView() {
         </div>
 
         {/* Footer Info */}
-        <div className="pt-4 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-          <span>&copy; 2026 E-Presensi GTK</span>
+        <div className="pt-4 border-t border-border/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            &copy; 2026 E-Presensi GTK &bull; Created by Developer{" "}
+            <strong className="font-semibold text-foreground">Vikar Maulana Arrisyad, A.Md.T</strong>
+          </span>
           <div className="flex items-center gap-1 hover:text-foreground cursor-pointer transition-colors" onClick={() => alert("Bantuan teknis: silakan hubungi administrator sekolah")}>
             <HelpCircle className="size-3.5" />
             <span>Pusat Bantuan</span>

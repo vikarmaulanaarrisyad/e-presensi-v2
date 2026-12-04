@@ -1,6 +1,7 @@
 import React from "react";
 import { BulkAttendanceView } from "@/features/attendance/components/bulk-attendance/bulk-attendance-view";
 import { fetchTeachersAttendanceByDateAction } from "@/server/actions/attendance.actions";
+import { getWibDateParts } from "@/lib/date-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -10,11 +11,7 @@ export const metadata = {
 };
 
 export default async function BulkAttendancePage() {
-  const today = new Date();
-  const y = today.getFullYear();
-  const m = (today.getMonth() + 1).toString().padStart(2, "0");
-  const d = today.getDate().toString().padStart(2, "0");
-  const todayStr = `${y}-${m}-${d}`;
+  const todayStr = getWibDateParts().dateStr;
 
   const res = await fetchTeachersAttendanceByDateAction(todayStr);
   const data = res?.data;

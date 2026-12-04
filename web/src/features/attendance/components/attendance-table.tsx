@@ -39,7 +39,7 @@ export interface AttendanceRowData {
     email: string;
     avatarUrl: string | null;
   };
-  status: "PRESENT" | "LATE" | "PERMIT" | "SICK" | "ABSENT";
+  status: "PRESENT" | "LATE" | "PERMIT" | "SICK" | "ABSENT" | "DUTY";
   checkInTime: string | Date | null;
   checkInDistance: number | null;
   checkInLat: number | null;
@@ -187,10 +187,16 @@ export function AttendanceTable({
             Terlambat
           </Badge>
         );
+      case "DUTY":
+        return (
+          <Badge variant="success" icon={<CheckCircle2 className="size-3" />}>
+            Dinas Luar
+          </Badge>
+        );
       case "PERMIT":
         return (
           <Badge variant="gold" icon={<FileText className="size-3" />}>
-            Izin Dinas
+            Izin
           </Badge>
         );
       case "SICK":

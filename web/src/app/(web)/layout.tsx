@@ -21,17 +21,33 @@ export default async function WebLayout({
     redirect("/login");
   }
 
+  // Strict RBAC: Regular teachers cannot access the Admin/Superadmin web shell
+  if (user.role === "TEACHER") {
+    redirect("/guru");
+  }
+
   const expiresAt =
-    (user as any)?.expiresAt ||
-    (session?.expires ? new Date(session.expires).getTime() : Date.now() + 2 * 60 * 60 * 1000);
+    user.expiresAt ||
+    (session?.expires ? new Date(session.expires).getTime() : undefined);
 
   let madrasahName = user?.madrasahName ?? undefined;
-  if (!madrasahName && user?.madrasahId) {
+  let madrasahNsm: string | undefined;
+  let radiusMeters: number | undefined;
+
+  if (user?.madrasahId) {
     const m = await prisma.madrasah.findUnique({
       where: { id: user.madrasahId },
-      select: { name: true },
+      select: {
+        name: true,
+        nsm: true,
+        settings: { select: { radiusMeters: true } },
+      },
     });
-    madrasahName = m?.name ?? undefined;
+    if (m) {
+      madrasahName = madrasahName || m.name;
+      madrasahNsm = m.nsm;
+      radiusMeters = m.settings?.radiusMeters ?? undefined;
+    }
   }
 
   return (
@@ -53,6 +69,8 @@ export default async function WebLayout({
         <div className="print:hidden">
           <HeaderNavbar
             madrasahName={madrasahName}
+            nsm={madrasahNsm}
+            radiusMeters={radiusMeters}
             userName={user?.name ?? undefined}
             userRole={user?.role ?? undefined}
           />
